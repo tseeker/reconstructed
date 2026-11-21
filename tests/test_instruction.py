@@ -2,6 +2,9 @@
 import pytest
 from unittest import mock
 from ansible.errors import AnsibleParserError, AnsibleRuntimeError
+from ansible.module_utils.parsing.convert_bool import boolean
+from ansible.parsing.dataloader import DataLoader
+from ansible.template import Templar
 
 from . import reconstructed
 
@@ -668,8 +671,6 @@ class TestEvaluateCondition:
         instr = _Instruction(
             mock.MagicMock(), mock.MagicMock(), mock.MagicMock(), _ACTION_NAME
         )
-        instr._templar.environment.variable_start_string = "<--"
-        instr._templar.environment.variable_end_string = "-->"
         return instr
 
     @pytest.fixture(autouse=True)
@@ -703,10 +704,47 @@ class TestEvaluateCondition:
         #
         assert instr._templar.available_variables is variables
         instr._templar.template.assert_called_once_with(
-            f"<--{cond}-->", disable_lookups=False
+            f"{{{{{cond}}}}}", disable_lookups=False
         )
         boolean.assert_called_once_with(instr._templar.template.return_value)
         assert rv is boolean.return_value
+
+
+class TestEvaluateConditionTemplar:
+    """Tests for the ``evaluate_condition()`` method with Ansible's templar."""
+
+    @pytest.fixture
+    def instr(self):
+        """Create an instruction that uses a real templar."""
+        instr = _Instruction(
+            mock.MagicMock(),
+            Templar(loader=DataLoader()),
+            mock.MagicMock(),
+            _ACTION_NAME,
+        )
+        return instr
+
+    @pytest.fixture(autouse=True)
+    def boolean(self):
+        """The Ansible-provided ``boolean`` utility function."""
+        reconstructed.boolean = boolean
+        return boolean
+
+    @pytest.mark.parametrize(
+        "cond, value, expected",
+        [
+            ("value == 1", 1, True),
+            ("value == 1", 2, False),
+            ("value is defined and value > 1", 2, True),
+        ],
+    )
+    def test_condition(self, instr, cond, value, expected):
+        """The condition is evaluated with the variables."""
+        instr._condition = cond
+        #
+        rv = instr.evaluate_condition("host", {"value": value})
+        #
+        assert rv is expected
 
 
 class TestComputeLocals:

@@ -589,11 +589,7 @@ class RcInstruction(abc.ABC):
             return True
         t = self._templar
         t.available_variables = variables
-        template = "%s%s%s" % (
-            t.environment.variable_start_string,
-            self._condition,
-            t.environment.variable_end_string,
-        )
+        template = "{{%s}}" % (self._condition,)
         rv = boolean(t.template(template, disable_lookups=False))
         self._display.vvvvv(
             "host %s, action %s, condition %s evaluating to %s"

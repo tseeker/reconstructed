@@ -109,6 +109,13 @@ The following fields are supported.
   * If the `add_host` field is present, it may contain a boolean which will
     determine whether the current inventory host must be added to the group.
 
+#### debug
+
+This action displays a message, preceded by the name of the current host, on
+the standard error. It requires the following field:
+
+  * `msg` contains the message, or a Jinja template that generates it.
+
 #### fail
 
 This action causes the script to fail immediately. The following field may be
@@ -191,4 +198,3 @@ using `vars` are available for use in the condition.
 ## To do
 
   * `create_group.add_host` should allow Jinja templates
-  * Add a `debug` action

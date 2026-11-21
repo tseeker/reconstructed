@@ -72,6 +72,9 @@ DOCUMENTATION = """
         - C(add_host) adds the current inventory host to a group. The name
           of the group must be provided in the C(group) entry. The group
           must exist.
+        - C(debug) displays a message, which must be provided in the C(msg)
+          entry and is evaluated using Jinja, along with the name of the
+          current host. The message is written to the standard error.
         - C(fail) causes the computations for the current host to stop with
           an error. The error message may be specified in the C(message)
           entry; if present, it will be evaluated using Jinja.
@@ -106,6 +109,7 @@ INSTR_OWN_FIELDS = {
     "add_host": ("group",),
     "block": ("block", "rescue", "always", "locals"),
     "create_group": ("group", "parent", "add_host"),
+    "debug": ("msg",),
     "fail": ("msg",),
     "rename_host": ("name",),
     "set_fact": ("name", "value"),
@@ -889,6 +893,30 @@ class RciStop(RcInstruction):
         return False
 
 
+class RciDebug(RcInstruction):
+    """``debug`` instruction implementation."""
+
+    def __init__(self, inventory, templar, display):
+        super().__init__(inventory, templar, display, "debug")
+        self._message = None
+
+    def repr_instruction_only(self):
+        return "%s(msg=%s)" % (self._action, repr(self._message))
+
+    def parse_action(self, record):
+        assert self._message is None
+        if "msg" not in record:
+            raise AnsibleParserError("%s: missing 'msg' field" % (self._action,))
+        self._message = record["msg"]
+
+    def execute_action(self, host_name, context):
+        self._templar.available_variables = context.variables
+        message = self._templar.template(self._message)
+        # The standard output may carry the inventory itself.
+        self._display.display("%s: %s" % (host_name, message), stderr=True)
+        return True
+
+
 class RciFail(RcInstruction):
     """``fail`` instruction implementation."""
 
@@ -1081,6 +1109,7 @@ INSTRUCTIONS = {
     "add_host": RciAddHost,
     "block": RciBlock,
     "create_group": RciCreateGroup,
+    "debug": RciDebug,
     "fail": RciFail,
     "rename_host": RciRenameHost,
     "set_fact": lambda i, t, d: RciSetVarOrFact(i, t, d, True),

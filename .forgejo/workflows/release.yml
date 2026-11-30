@@ -31,7 +31,7 @@ jobs:
         run: git merge-base --is-ancestor HEAD origin/master
 
       # The release notes are the lines between the version's "## <version>"
-      # header and the next header.
+      # header and the next header, unwrapped.
       - name: Check the version and extract the release notes
         run: |
           python3 - <<'EOF'
@@ -62,6 +62,27 @@ jobs:
           notes = "".join(notes or []).strip()
           if not notes:
               sys.exit("CHANGELOG.md has no section for %s." % version)
+
+          # Forgejo renders every line break: join the lines of each paragraph
+          # and list item. Fenced code blocks, headers and tables are kept.
+          block_start = re.compile(r"\s*([-*+]\s|\d+[.)]\s|#|>|\|)")
+          unwrapped = []
+          fenced = False
+          joinable = False
+          for line in notes.split("\n"):
+              stripped = line.strip()
+              if stripped.startswith(("```", "~~~")):
+                  fenced = not fenced
+                  joinable = False
+              elif fenced or not stripped:
+                  joinable = False
+              elif joinable and not block_start.match(line):
+                  unwrapped[-1] += " " + stripped
+                  continue
+              else:
+                  joinable = not stripped.startswith(("#", "|"))
+              unwrapped.append(line)
+          notes = "\n".join(unwrapped)
           with open("/tmp/notes.md", "w") as f:
               f.write(notes + "\n")
           EOF

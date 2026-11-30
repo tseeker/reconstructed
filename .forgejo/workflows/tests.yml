@@ -1,17 +1,25 @@
 # Validate the YAML files and check the formatting of the Python code, then run
-# the tests with several versions of ansible-core.
+# the tests with several versions of ansible-core. Master only changes through
+# pull requests that are up to date with it, so it is not tested again; a
+# weekly run checks it against new releases of ansible-core.
 
 name: Tests
 
 on:    # yamllint disable-line rule:truthy
-  push:
-    branches: [ master ]
   pull_request:
     branches: [ master ]
+  schedule:
+    # Mondays at 06:00
+    - cron: 0 6 * * 1
+
+# The user who triggered a failed run is notified by email.
+enable-email-notifications: true
 
 jobs:
 
+  # The linters' versions are pinned: the weekly run does not need them.
   lint:
+    if: github.event_name != 'schedule'
     runs-on: debian
     steps:
 

@@ -703,9 +703,7 @@ class TestEvaluateCondition:
         rv = instr.evaluate_condition(host_name, variables)
         #
         assert instr._templar.available_variables is variables.cache
-        instr._templar.template.assert_called_once_with(
-            f"{{{{{cond}}}}}", disable_lookups=False
-        )
+        instr._templar.template.assert_called_once_with(f"{{{{{cond}}}}}")
         boolean.assert_called_once_with(instr._templar.template.return_value)
         assert rv is boolean.return_value
 
@@ -808,7 +806,7 @@ class TestEvaluateLoop:
         rv = instr.evaluate_loop("test", v)
         #
         assert instr._templar.available_variables is v.cache
-        instr._templar.template.assert_called_once_with(iv, disable_lookups=False)
+        instr._templar.template.assert_called_once_with(iv)
         assert rv is erv
 
     def test_bad_return_type(self, instr):
@@ -825,7 +823,7 @@ class TestEvaluateLoop:
             instr.evaluate_loop("test", v)
         #
         assert instr._templar.available_variables is v.cache
-        instr._templar.template.assert_called_once_with(iv, disable_lookups=False)
+        instr._templar.template.assert_called_once_with(iv)
 
 
 # ------------------------------------------------------------------------------

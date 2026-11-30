@@ -580,7 +580,7 @@ class RcInstruction(abc.ABC):
             # The wrapper is a new string, which the templar would not render
             # unless it inherits the trust of the condition it was built from.
             template = trust_as_template(template)
-        rv = boolean(t.template(template, disable_lookups=False))
+        rv = boolean(t.template(template))
         self._display.vvvvv(
             "host %s, action %s, condition %s evaluating to %s"
             % (host_name, self._action, repr(self._condition), repr(rv))
@@ -617,7 +617,7 @@ class RcInstruction(abc.ABC):
             % (host_name, self._action, repr(self._loop))
         )
         self._templar.available_variables = variables.cache
-        value = self._templar.template(self._loop, disable_lookups=False)
+        value = self._templar.template(self._loop)
         if not isinstance(value, list):
             raise AnsibleRuntimeError(
                 "template '%s' did not evaluate to a list" % (self._loop,)

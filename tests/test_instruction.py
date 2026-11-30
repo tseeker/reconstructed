@@ -2,7 +2,6 @@
 import pytest
 from unittest import mock
 from ansible.errors import AnsibleParserError, AnsibleRuntimeError
-from ansible.module_utils.parsing.convert_bool import boolean
 from ansible.parsing.dataloader import DataLoader
 from ansible.template import Templar
 
@@ -49,9 +48,11 @@ def context(variables):
 
 
 @pytest.fixture(autouse=True)
-def mock_isidentifier():
-    reconstructed.isidentifier = mock.MagicMock()
-    reconstructed.isidentifier.return_value = True
+def mock_isidentifier(monkeypatch):
+    """Replace the plugin's ``isidentifier`` with a mock for this module's tests."""
+    monkeypatch.setattr(
+        reconstructed, "isidentifier", mock.MagicMock(return_value=True)
+    )
 
 
 # ------------------------------------------------------------------------------
@@ -697,9 +698,9 @@ class TestEvaluateCondition:
         return instr
 
     @pytest.fixture(autouse=True)
-    def boolean(self):
-        """The Ansible-provided ``boolean`` utility function."""
-        reconstructed.boolean = mock.MagicMock()
+    def boolean(self, monkeypatch):
+        """A mock of the Ansible-provided ``boolean`` utility function."""
+        monkeypatch.setattr(reconstructed, "boolean", mock.MagicMock())
         return reconstructed.boolean
 
     def test_no_condition(self, instr, boolean):
@@ -744,12 +745,6 @@ class TestEvaluateConditionTemplar:
             _ACTION_NAME,
         )
         return instr
-
-    @pytest.fixture(autouse=True)
-    def boolean(self):
-        """The Ansible-provided ``boolean`` utility function."""
-        reconstructed.boolean = boolean
-        return boolean
 
     @pytest.mark.parametrize(
         "cond, value, expected",
@@ -856,8 +851,9 @@ class TestParseGroupName:
     """Tests for the ``parse_group_name()`` helper method."""
 
     @pytest.fixture(autouse=True)
-    def mock_constants(self):
-        reconstructed.C = mock.MagicMock()
+    def mock_constants(self, monkeypatch):
+        """Replace the plugin's Ansible constants with a mock."""
+        monkeypatch.setattr(reconstructed, "C", mock.MagicMock())
 
     def test_missing_field(self, instr):
         """An error occurs if the field is missing."""
@@ -924,8 +920,9 @@ class TestGetTemplatedGroup:
     """Tests for the ``get_templated_group`` helper method."""
 
     @pytest.fixture(autouse=True)
-    def mock_constants(self):
-        reconstructed.C = mock.MagicMock()
+    def mock_constants(self, monkeypatch):
+        """Replace the plugin's Ansible constants with a mock."""
+        monkeypatch.setattr(reconstructed, "C", mock.MagicMock())
 
     def test_not_a_template(self, instr, variables):
         name = "abc"

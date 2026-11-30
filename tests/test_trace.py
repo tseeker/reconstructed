@@ -2,21 +2,8 @@
 import pytest
 from unittest import mock
 from ansible.inventory.data import InventoryData
-from ansible.parsing.dataloader import DataLoader
-from ansible.template import Templar
 
-from . import reconstructed, trust_as_template
-
-
-def _trusted(data):
-    """Mark every string in a script as trusted, as the inventory loader does."""
-    if isinstance(data, str):
-        return trust_as_template(data)
-    if isinstance(data, list):
-        return [_trusted(v) for v in data]
-    if isinstance(data, dict):
-        return {k: _trusted(v) for k, v in data.items()}
-    return data
+from . import parse_script, reconstructed, run_instructions, run_script
 
 
 class TestTracer:
@@ -109,15 +96,7 @@ class TestScriptTrace:
 
     def run(self, inventory, display, script, host):
         """Run a script for a host, and return the lines of its trace."""
-        templar = Templar(loader=DataLoader())
-        instructions = [
-            reconstructed.parse_instruction(inventory, templar, display, record)
-            for record in _trusted(script)
-        ]
-        context = reconstructed.Context({}, reconstructed.Tracer(display, host))
-        for instruction in instructions:
-            if not instruction.run_for(host, context):
-                break
+        run_script(inventory, script, host, trace=reconstructed.Tracer(display, host))
         lines = [c.args[0] for c in display.vvv.call_args_list]
         assert all(c.kwargs == {"host": host} for c in display.vvv.call_args_list)
         display.vvv.reset_mock()
@@ -186,14 +165,12 @@ class TestScriptTrace:
         """An instruction that already ran for another host is traced as \
                 skipped."""
         script = [{"action": "create_group", "group": "g", "run_once": True}]
-        templar = Templar(loader=DataLoader())
-        instruction = reconstructed.parse_instruction(
-            inventory, templar, display, _trusted(script[0])
-        )
+        instructions = parse_script(inventory, script)
         #
         for host in ("h1", "h2"):
-            context = reconstructed.Context({}, reconstructed.Tracer(display, host))
-            instruction.run_for(host, context)
+            run_instructions(
+                instructions, host, trace=reconstructed.Tracer(display, host)
+            )
         #
         assert [c.args[0] for c in display.vvv.call_args_list] == [
             "create_group g",

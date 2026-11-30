@@ -98,6 +98,17 @@ def _members(inventory, group):
     return sorted(inventory.groups[group].host_names)
 
 
+def _warnings(plugin):
+    """Return the warnings that the plugin displayed, as text."""
+    warnings = []
+    for name, args, _ in plugin.display.mock_calls:
+        if name == "error_as_warning":
+            warnings.append("%s: %s" % (args[0], args[1]))
+        elif name == "warning":
+            warnings.append(args[0])
+    return warnings
+
+
 def _summary(plugin):
     """Return the summary line that the plugin displayed."""
     lines = [c.args[0] for c in plugin.display.vv.call_args_list]
@@ -204,22 +215,54 @@ class TestStrictness:
         assert _facts(inventory, "h3") == {"done": True}
         assert _summary(plugin).endswith(", 1 skipped")
 
-    def test_host_keeps_effects(self, plugin, inventory, tmp_path):
-        """A skipped host keeps what the script did before the error, but \
-                isn't renamed.
-
-        This records the current behaviour: the changes a script made to the
-        inventory are not undone, but the rename, which is only applied once
-        all hosts are processed, is dropped.
-        """
+    @known_bug("skipped-host-rollback")
+    def test_host_rollback(self, plugin, tmp_path):
+        """With ``strictness: host``, a host whose script fails ends up as if \
+                the script had never run for it: it leaves the groups the \
+                script added it to, the groups created for it are removed, its \
+                facts are restored, and it isn't renamed."""
+        inventory = InventoryData()
+        inventory.add_host("h1")
+        for group in ("existing", "other"):
+            inventory.add_group(group)
+        inventory.add_child("existing", "h1")
+        inventory.set_variable("h1", "x", "before")
         script = [
-            {"action": "rename_host", "name": "{{ inventory_hostname }}x"}
-        ] + self.SCRIPT
+            {"action": "rename_host", "name": "h1x"},
+            {"action": "add_host", "group": "existing"},
+            {"action": "add_host", "group": "other"},
+            {"action": "create_group", "group": "new", "parent": "other"},
+            {"action": "add_host", "group": "new"},
+            {"action": "set_fact", "name": "x", "value": "after"},
+            {"action": "set_fact", "name": "y", "value": 1},
+            {"action": "fail"},
+        ]
         #
         _parse(plugin, inventory, tmp_path, script, strictness="host")
         #
-        assert sorted(inventory.hosts) == ["h1x", "h2", "h3x"]
-        assert _members(inventory, "g") == ["h1x", "h2", "h3x"]
+        assert sorted(inventory.hosts) == ["h1"]
+        assert sorted(inventory.groups) == ["all", "existing", "other", "ungrouped"]
+        assert _members(inventory, "existing") == ["h1"]
+        assert _members(inventory, "other") == []
+        assert inventory.groups["other"].child_groups == []
+        assert _facts(inventory, "h1") == {"x": "before"}
+
+    @known_bug("skipped-host-rollback")
+    def test_host_rollback_shared_group(self, plugin, tmp_path):
+        """With ``strictness: host``, a group that a host whose script failed \
+                joined is kept if another host's script created it, without \
+                the failed host."""
+        inventory = InventoryData()
+        inventory.add_host("h1")
+        inventory.add_host("h2")
+        script = [
+            {"action": "create_group", "group": "g", "add_host": True},
+            {"action": "fail", "when": "inventory_hostname == 'h2'"},
+        ]
+        #
+        _parse(plugin, inventory, tmp_path, script, strictness="host")
+        #
+        assert _members(inventory, "g") == ["h1"]
 
     def test_full(self, plugin, inventory, tmp_path):
         """With ``strictness: full``, an error stops everything."""
@@ -302,22 +345,22 @@ class TestVariables:
         #
         assert _facts(inventory, "h1") == {"name": "h1", "groups": ["child", "parent"]}
 
-    def test_group_names_not_updated(self, plugin, inventory, tmp_path):
-        """``group_names`` doesn't include the groups the script adds the host \
-                to.
-
-        This records the current behaviour: the host's variables are read
-        once, before the script runs.
-        """
+    @known_bug("group-names-stale")
+    def test_group_names_updated(self, plugin, inventory, tmp_path):
+        """``group_names`` includes the groups that the script added the host \
+                to, with ``create_group`` or ``add_host``."""
         script = [
             {"action": "create_group", "group": "g", "add_host": True},
-            {"action": "set_fact", "name": "groups", "value": "{{ group_names }}"},
+            {"action": "set_fact", "name": "created", "value": "{{ group_names }}"},
+            {"action": "add_host", "group": "child"},
+            {"action": "set_fact", "name": "added", "value": "{{ group_names }}"},
         ]
         #
         _parse(plugin, inventory, tmp_path, script)
         #
-        assert _members(inventory, "g") == ["h1", "h2", "h3"]
-        assert _facts(inventory, "h2")["groups"] == ["parent"]
+        facts = _facts(inventory, "h3")
+        assert facts["created"] == ["g"]
+        assert facts["added"] == ["child", "g", "parent"]
 
 
 class TestRename:
@@ -345,12 +388,9 @@ class TestRename:
             "0 skipped"
         )
 
+    @known_bug("rename-case-only")
     def test_case_only(self, plugin, inventory, tmp_path):
-        """A rename that only changes the case of the name is skipped.
-
-        This records the current behaviour: the host keeps its name, and the
-        rename isn't counted.
-        """
+        """A rename that only changes the case of the name is applied."""
         script = [
             {
                 "action": "rename_host",
@@ -361,8 +401,8 @@ class TestRename:
         #
         _parse(plugin, inventory, tmp_path, script)
         #
-        assert sorted(inventory.hosts) == ["h1", "h2", "h3"]
-        assert ", 0 renamed," in _summary(plugin)
+        assert sorted(inventory.hosts) == ["H1", "h2", "h3"]
+        assert ", 1 renamed," in _summary(plugin)
 
     @known_bug("rename-chain")
     @pytest.mark.parametrize(
@@ -386,21 +426,37 @@ class TestRename:
             new: old for old, new in new_names.items()
         }
 
-    @pytest.mark.parametrize("strictness", ["host", "full"])
-    def test_duplicate(self, plugin, inventory, tmp_path, strictness):
-        """A rename to a name that already exists aborts the whole source.
-
-        This records the current behaviour: the error is raised whatever the
-        strictness, after the renames that come before it were applied.
-        """
+    @staticmethod
+    def _duplicate(plugin, inventory, tmp_path, strictness):
+        """Rename ``h1`` to ``a``, and ``h2`` to ``h3``, which is not renamed."""
+        inventory.set_variable("h1", "new", "a")
+        inventory.set_variable("h2", "new", "h3")
         script = [
-            {"action": "rename_host", "name": "a", "when": "inventory_hostname != 'h3'"}
+            {"action": "rename_host", "name": "{{ new }}", "when": "new is defined"}
         ]
+        _parse(plugin, inventory, tmp_path, script, strictness=strictness)
+
+    @known_bug("rename-duplicate-target")
+    def test_duplicate_full(self, plugin, inventory, tmp_path):
+        """With ``strictness: full``, a rename to the final name of another \
+                host is an error, and no host is renamed."""
+        with pytest.raises(AnsibleError, match="h3"):
+            self._duplicate(plugin, inventory, tmp_path, "full")
         #
-        with pytest.raises(AnsibleRuntimeError, match="duplicate host name a"):
-            _parse(plugin, inventory, tmp_path, script, strictness=strictness)
+        assert sorted(inventory.hosts) == ["h1", "h2", "h3"]
+
+    @known_bug("rename-duplicate-target")
+    def test_duplicate_host(self, plugin, inventory, tmp_path):
+        """With ``strictness: host``, a host whose new name is the final name \
+                of another host is skipped with a warning and keeps its name; \
+                the other hosts are renamed."""
+        self._duplicate(plugin, inventory, tmp_path, "host")
         #
         assert sorted(inventory.hosts) == ["a", "h2", "h3"]
+        warnings = _warnings(plugin)
+        assert len(warnings) == 1
+        assert warnings[0].startswith("reconstructed - error on host h2")
+        assert _summary(plugin).endswith(", 1 renamed, 1 skipped")
 
 
 class TestDisplay:

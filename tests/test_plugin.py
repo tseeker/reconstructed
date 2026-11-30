@@ -427,21 +427,36 @@ class TestRename:
         }
 
     @staticmethod
-    def _duplicate(plugin, inventory, tmp_path, strictness):
-        """Rename ``h1`` to ``a``, and ``h2`` to ``h3``, which is not renamed."""
-        inventory.set_variable("h1", "new", "a")
-        inventory.set_variable("h2", "new", "h3")
+    def _rename(plugin, inventory, tmp_path, new_names, strictness):
+        """Run a script that renames hosts.
+
+        Args:
+            plugin: the plugin instance
+            inventory: the inventory
+            tmp_path: the directory to write the source file to
+            new_names: the new name of each host to rename
+            strictness: the source's strictness
+        """
+        for host, new_name in new_names.items():
+            inventory.set_variable(host, "new", new_name)
         script = [
             {"action": "rename_host", "name": "{{ new }}", "when": "new is defined"}
         ]
         _parse(plugin, inventory, tmp_path, script, strictness=strictness)
+
+    DUPLICATE = {"h1": "a", "h2": "h3"}
+    """Renames of ``h1`` to ``a``, and of ``h2`` to ``h3``, which is not \
+    renamed."""
+
+    COLLISION = {"h1": "x", "h2": "x", "h3": "y"}
+    """Renames of two hosts to the same name, and of a third host."""
 
     @known_bug("rename-duplicate-target")
     def test_duplicate_full(self, plugin, inventory, tmp_path):
         """With ``strictness: full``, a rename to the final name of another \
                 host is an error, and no host is renamed."""
         with pytest.raises(AnsibleError, match="h3"):
-            self._duplicate(plugin, inventory, tmp_path, "full")
+            self._rename(plugin, inventory, tmp_path, self.DUPLICATE, "full")
         #
         assert sorted(inventory.hosts) == ["h1", "h2", "h3"]
 
@@ -450,13 +465,36 @@ class TestRename:
         """With ``strictness: host``, a host whose new name is the final name \
                 of another host is skipped with a warning and keeps its name; \
                 the other hosts are renamed."""
-        self._duplicate(plugin, inventory, tmp_path, "host")
+        self._rename(plugin, inventory, tmp_path, self.DUPLICATE, "host")
         #
         assert sorted(inventory.hosts) == ["a", "h2", "h3"]
         warnings = _warnings(plugin)
         assert len(warnings) == 1
         assert warnings[0].startswith("reconstructed - error on host h2")
         assert _summary(plugin).endswith(", 1 renamed, 1 skipped")
+
+    @known_bug("rename-duplicate-target")
+    def test_collision_full(self, plugin, inventory, tmp_path):
+        """With ``strictness: full``, two hosts renamed to the same name are \
+                an error, and no host is renamed."""
+        with pytest.raises(AnsibleError, match=r"\bx\b"):
+            self._rename(plugin, inventory, tmp_path, self.COLLISION, "full")
+        #
+        assert sorted(inventory.hosts) == ["h1", "h2", "h3"]
+
+    @known_bug("rename-duplicate-target")
+    def test_collision_host(self, plugin, inventory, tmp_path):
+        """With ``strictness: host``, two hosts renamed to the same name are \
+                both skipped with a warning and keep their names; the other \
+                hosts are renamed."""
+        self._rename(plugin, inventory, tmp_path, self.COLLISION, "host")
+        #
+        assert sorted(inventory.hosts) == ["h1", "h2", "y"]
+        warnings = sorted(_warnings(plugin))
+        assert len(warnings) == 2
+        assert warnings[0].startswith("reconstructed - error on host h1")
+        assert warnings[1].startswith("reconstructed - error on host h2")
+        assert _summary(plugin).endswith(", 1 renamed, 2 skipped")
 
 
 class TestDisplay:

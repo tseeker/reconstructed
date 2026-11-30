@@ -1,0 +1,81 @@
+# Validate the YAML files and check the formatting of the Python code, then run
+# the tests with several versions of ansible-core.
+
+name: Tests
+
+on:    # yamllint disable-line rule:truthy
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+
+jobs:
+
+  lint:
+    runs-on: debian
+    steps:
+
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      # The versions are those of .pre-commit-config.yaml, so that both
+      # agree on what is valid.
+      - name: Install the linters
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends python3-venv
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install black==22.8.0 yamllint==1.28.0
+
+      - name: Validate the YAML files
+        run: /tmp/venv/bin/yamllint --strict .
+
+      - name: Check the formatting of the Python code
+        run: /tmp/venv/bin/black --check --diff .
+
+  # Each version of ansible-core runs on a Python version that it supports,
+  # in a container of the official Python image. The job's own container
+  # provides the Docker client, but its files are not visible to the Docker
+  # daemon: the sources are copied into the test container through its input.
+  tests:
+    runs-on: ubuntu
+    strategy:
+      # Report every version's result, not only the first failure.
+      fail-fast: false
+      matrix:
+        # The oldest supported version, the last one before data tagging, the
+        # first one with it, and the latest one.
+        include:
+          - { ansible-core: '2.13', python: '3.10' }
+          - { ansible-core: '2.18', python: '3.13' }
+          - { ansible-core: '2.19', python: '3.13' }
+          - { ansible-core: latest, python: '3.13' }
+    steps:
+
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      # The test container gets the job's proxy settings, and a UTF-8 locale,
+      # without which Ansible refuses to run.
+      - name: Run the tests
+        env:
+          VERSION: ${{ matrix.ansible-core }}
+          PYTHON: ${{ matrix.python }}
+        run: |
+          if [ "$VERSION" = latest ]; then
+            spec=ansible-core
+          else
+            spec="ansible-core~=$VERSION.0"
+          fi
+          git archive HEAD | docker run --rm -i \
+              -e HTTP_PROXY -e HTTPS_PROXY -e NO_PROXY \
+              -e http_proxy -e https_proxy -e no_proxy \
+              -e LC_ALL=C.UTF-8 -e PIP_ROOT_USER_ACTION=ignore \
+              -e PIP_DISABLE_PIP_VERSION_CHECK=1 -e SPEC="$spec" \
+              "python:$PYTHON-slim" sh -euc '
+                mkdir /src
+                cd /src
+                tar -x
+                pip install "$SPEC" pytest
+                python -m pytest tests
+              '

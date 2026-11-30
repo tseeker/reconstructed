@@ -1,10 +1,12 @@
 """Tests for the ``reconstructed`` plugin."""
 import os
+import re
 import sys
 from unittest import mock
 
 import pytest
 from ansible.parsing.dataloader import DataLoader
+from ansible.release import __version__ as _ansible_version
 from ansible.template import Templar
 
 sys.path.insert(
@@ -21,6 +23,10 @@ except ImportError:
     def trust_as_template(value):
         """ansible-core < 2.19 has no template trust: return the value as-is."""
         return value
+
+
+ANSIBLE_VERSION = tuple(int(n) for n in re.findall(r"\d+", _ansible_version)[:2])
+"""The major and minor versions of ansible-core, as a tuple of integers."""
 
 
 def trusted(data):

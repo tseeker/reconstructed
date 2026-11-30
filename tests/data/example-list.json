@@ -25,13 +25,13 @@
                 "inv__component": "front",
                 "inv__data": {
                     "component": "front",
-                    "fostack": "1",
+                    "fostack": 1,
                     "instance": "dev",
                     "network": "dev",
                     "service": "ldap"
                 },
                 "inv__environment": "dev",
-                "inv__fostack": "1",
+                "inv__fostack": 1,
                 "inv__instance": "dev",
                 "inv__managed": true,
                 "inv__network": "dev",
@@ -41,13 +41,13 @@
                 "inv__component": "front",
                 "inv__data": {
                     "component": "front",
-                    "fostack": "2",
+                    "fostack": 2,
                     "instance": "dev",
                     "network": "dev",
                     "service": "ldap"
                 },
                 "inv__environment": "dev",
-                "inv__fostack": "2",
+                "inv__fostack": 2,
                 "inv__instance": "dev",
                 "inv__managed": true,
                 "inv__network": "dev",
@@ -57,14 +57,14 @@
                 "inv__component": "back",
                 "inv__data": {
                     "component": "back",
-                    "fostack": "1",
+                    "fostack": 1,
                     "instance": "dev",
                     "network": "dev",
                     "service": "ldap",
                     "subcomponent": "ro"
                 },
                 "inv__environment": "dev",
-                "inv__fostack": "1",
+                "inv__fostack": 1,
                 "inv__instance": "dev",
                 "inv__managed": true,
                 "inv__network": "dev",
@@ -75,14 +75,14 @@
                 "inv__component": "back",
                 "inv__data": {
                     "component": "back",
-                    "fostack": "2",
+                    "fostack": 2,
                     "instance": "dev",
                     "network": "dev",
                     "service": "ldap",
                     "subcomponent": "ro"
                 },
                 "inv__environment": "dev",
-                "inv__fostack": "2",
+                "inv__fostack": 2,
                 "inv__instance": "dev",
                 "inv__managed": true,
                 "inv__network": "dev",
@@ -109,13 +109,13 @@
                 "inv__component": "front",
                 "inv__data": {
                     "component": "front",
-                    "fostack": "1",
+                    "fostack": 1,
                     "instance": "prod",
                     "network": "infra",
                     "service": "ldap"
                 },
                 "inv__environment": "prod",
-                "inv__fostack": "1",
+                "inv__fostack": 1,
                 "inv__instance": "prod",
                 "inv__managed": true,
                 "inv__network": "infra",
@@ -125,13 +125,13 @@
                 "inv__component": "front",
                 "inv__data": {
                     "component": "front",
-                    "fostack": "2",
+                    "fostack": 2,
                     "instance": "prod",
                     "network": "infra",
                     "service": "ldap"
                 },
                 "inv__environment": "prod",
-                "inv__fostack": "2",
+                "inv__fostack": 2,
                 "inv__instance": "prod",
                 "inv__managed": true,
                 "inv__network": "infra",
@@ -141,14 +141,14 @@
                 "inv__component": "back",
                 "inv__data": {
                     "component": "back",
-                    "fostack": "1",
+                    "fostack": 1,
                     "instance": "prod",
                     "network": "infra",
                     "service": "ldap",
                     "subcomponent": "ro"
                 },
                 "inv__environment": "prod",
-                "inv__fostack": "1",
+                "inv__fostack": 1,
                 "inv__instance": "prod",
                 "inv__managed": true,
                 "inv__network": "infra",
@@ -159,14 +159,14 @@
                 "inv__component": "back",
                 "inv__data": {
                     "component": "back",
-                    "fostack": "2",
+                    "fostack": 2,
                     "instance": "prod",
                     "network": "infra",
                     "service": "ldap",
                     "subcomponent": "ro"
                 },
                 "inv__environment": "prod",
-                "inv__fostack": "2",
+                "inv__fostack": 2,
                 "inv__instance": "prod",
                 "inv__managed": true,
                 "inv__network": "infra",
@@ -193,9 +193,9 @@
     },
     "all": {
         "children": [
-            "ungrouped",
+            "managed",
             "reedmably_evil",
-            "managed"
+            "ungrouped"
         ]
     },
     "by_environment": {
@@ -259,8 +259,8 @@
     "managed": {
         "children": [
             "by_environment",
-            "by_network",
             "by_failover_stack",
+            "by_network",
             "by_service"
         ]
     },
@@ -295,8 +295,8 @@
     },
     "svc_ldap": {
         "children": [
-            "svcm_ldap_front",
-            "svcm_ldap_back"
+            "svcm_ldap_back",
+            "svcm_ldap_front"
         ]
     },
     "svcm_ldap_back": {
@@ -329,8 +329,8 @@
     },
     "ungrouped": {
         "hosts": [
-            "localhost",
-            "evil-vm"
+            "evil-vm",
+            "localhost"
         ]
     }
 }

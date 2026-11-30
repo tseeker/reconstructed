@@ -1,0 +1,505 @@
+"""Tests for the plugin as Ansible loads it: options, execution for each host, \
+renaming, and what the plugin displays."""
+import os
+
+import pytest
+import yaml
+from unittest import mock
+from ansible.errors import AnsibleError, AnsibleParserError, AnsibleRuntimeError
+from ansible.inventory.data import InventoryData
+from ansible.parsing.dataloader import DataLoader
+from ansible.plugins.loader import inventory_loader
+
+from . import known_bug
+
+PLUGIN_DIR = os.path.realpath(
+    os.path.join(os.path.dirname(__file__), "..", "plugins", "inventory")
+)
+"""The directory that contains the plugin."""
+
+
+@pytest.fixture(scope="module", autouse=True)
+def plugin_dir():
+    """Add the plugin's directory to Ansible's search path for inventory \
+            plugins, and remove it after this module's tests."""
+    inventory_loader.add_directory(PLUGIN_DIR)
+    yield
+    if PLUGIN_DIR in inventory_loader._extra_dirs:
+        inventory_loader._extra_dirs.remove(PLUGIN_DIR)
+        inventory_loader._clear_caches()
+
+
+def _plugin(verbosity=0):
+    """Load a new instance of the plugin, with a mock display.
+
+    Args:
+        verbosity: the verbosity the mock display reports
+    """
+    plugin = inventory_loader.get("reconstructed")
+    plugin.display = mock.MagicMock(verbosity=verbosity)
+    return plugin
+
+
+@pytest.fixture
+def plugin():
+    """An instance of the plugin, with verbosity 0."""
+    return _plugin()
+
+
+@pytest.fixture
+def inventory():
+    """An inventory with three hosts. ``h1`` is in the ``child`` group, \
+            which is a child of ``parent``; ``h2`` is in ``parent``; ``h3`` \
+            is in no group."""
+    inventory = InventoryData()
+    for host in ("h1", "h2", "h3"):
+        inventory.add_host(host)
+    inventory.add_group("parent")
+    inventory.add_group("child")
+    inventory.add_child("parent", "child")
+    inventory.add_child("child", "h1")
+    inventory.add_child("parent", "h2")
+    return inventory
+
+
+def _parse(instance, inventory, tmp_path, instructions, **options):
+    """Write a source file for the plugin, then parse it.
+
+    Args:
+        instance: the plugin instance
+        inventory: the inventory to update
+        tmp_path: the directory to write the file to
+        instructions: the script
+        options: the source's other options
+
+    Returns:
+        the path of the source file
+    """
+    config = {"plugin": "reconstructed", "instructions": instructions}
+    config.update(options)
+    path = tmp_path / "source.yml"
+    path.write_text(yaml.safe_dump(config))
+    instance.parse(inventory, DataLoader(), str(path))
+    return str(path)
+
+
+def _facts(inventory, host):
+    """Return the variables of a host, without those the inventory sets."""
+    return {
+        k: v
+        for k, v in inventory.get_host(host).vars.items()
+        if k not in ("inventory_file", "inventory_dir")
+    }
+
+
+def _members(inventory, group):
+    """Return the names of the hosts that are direct members of a group."""
+    return sorted(inventory.groups[group].host_names)
+
+
+def _summary(plugin):
+    """Return the summary line that the plugin displayed."""
+    lines = [c.args[0] for c in plugin.display.vv.call_args_list]
+    assert len(lines) == 1
+    return lines[0]
+
+
+# ------------------------------------------------------------------------------
+
+
+class TestVerifyFile:
+    """Tests for the selection of the files the plugin reads."""
+
+    @pytest.mark.parametrize(
+        "name, expected",
+        [("a.yml", True), ("a.yaml", True), ("a.json", False), ("a", False)],
+    )
+    def test_extensions(self, plugin, tmp_path, name, expected):
+        """Only YAML files are accepted."""
+        path = tmp_path / name
+        path.write_text("")
+        #
+        assert plugin.verify_file(str(path)) is expected
+
+    def test_missing(self, plugin, tmp_path):
+        """A file that doesn't exist is not accepted."""
+        assert plugin.verify_file(str(tmp_path / "a.yml")) is False
+
+
+class TestOptions:
+    """Tests for the options of an inventory source."""
+
+    def test_plugin_name(self, plugin, inventory, tmp_path):
+        """A source that names another plugin is rejected."""
+        with pytest.raises(AnsibleParserError, match="Incorrect plugin name"):
+            _parse(plugin, inventory, tmp_path, [], plugin="constructed")
+
+    def test_missing_instructions(self, plugin, inventory, tmp_path):
+        """The ``instructions`` option is required."""
+        path = tmp_path / "source.yml"
+        path.write_text("plugin: reconstructed\n")
+        #
+        with pytest.raises(AnsibleError, match="instructions"):
+            plugin.parse(inventory, DataLoader(), str(path))
+
+    def test_strictness_choices(self, plugin, inventory, tmp_path):
+        """Only the documented values of ``strictness`` are accepted."""
+        with pytest.raises(AnsibleError, match="strictness"):
+            _parse(plugin, inventory, tmp_path, [], strictness="nope")
+
+    @known_bug("malformed-instruction-errors")
+    @pytest.mark.parametrize("instructions", ["stop", [1], [{"msg": "x"}]])
+    def test_malformed_instructions(self, plugin, inventory, tmp_path, instructions):
+        """Instructions that aren't tables with an action are parse errors."""
+        with pytest.raises(AnsibleParserError):
+            _parse(plugin, inventory, tmp_path, instructions)
+
+    def test_parse_error(self, plugin, inventory, tmp_path):
+        """A parse error in the script stops everything, before any host is \
+                processed."""
+        script = [
+            {"action": "create_group", "group": "g"},
+            {"action": "nope"},
+        ]
+        #
+        with pytest.raises(AnsibleParserError, match="Unknown action 'nope'"):
+            _parse(plugin, inventory, tmp_path, script)
+        #
+        assert "g" not in inventory.groups
+
+
+class TestStrictness:
+    """Tests for the handling of errors that occur for a host."""
+
+    SCRIPT = [
+        {"action": "create_group", "group": "g", "add_host": True},
+        {"action": "fail", "when": "inventory_hostname == 'h2'"},
+        {"action": "set_fact", "name": "done", "value": True},
+    ]
+    """A script that fails for ``h2``, after adding it to a group."""
+
+    def test_host(self, plugin, inventory, tmp_path):
+        """With ``strictness: host``, an error skips the host with a warning, \
+                and the other hosts are processed."""
+        _parse(plugin, inventory, tmp_path, self.SCRIPT, strictness="host")
+        #
+        warning = plugin.display.error_as_warning.call_args
+        assert warning.args[0] == "reconstructed - error on host h2"
+        assert str(warning.args[1]) == "fail requested (h2)"
+        assert _facts(inventory, "h1") == {"done": True}
+        assert _facts(inventory, "h2") == {}
+        assert _facts(inventory, "h3") == {"done": True}
+        assert _summary(plugin).endswith(", 1 skipped")
+
+    def test_host_by_default(self, plugin, inventory, tmp_path):
+        """``strictness`` is ``host`` by default."""
+        _parse(plugin, inventory, tmp_path, self.SCRIPT)
+        #
+        assert _facts(inventory, "h3") == {"done": True}
+        assert _summary(plugin).endswith(", 1 skipped")
+
+    def test_host_keeps_effects(self, plugin, inventory, tmp_path):
+        """A skipped host keeps what the script did before the error, but \
+                isn't renamed.
+
+        This records the current behaviour: the changes a script made to the
+        inventory are not undone, but the rename, which is only applied once
+        all hosts are processed, is dropped.
+        """
+        script = [
+            {"action": "rename_host", "name": "{{ inventory_hostname }}x"}
+        ] + self.SCRIPT
+        #
+        _parse(plugin, inventory, tmp_path, script, strictness="host")
+        #
+        assert sorted(inventory.hosts) == ["h1x", "h2", "h3x"]
+        assert _members(inventory, "g") == ["h1x", "h2", "h3x"]
+
+    def test_full(self, plugin, inventory, tmp_path):
+        """With ``strictness: full``, an error stops everything."""
+        with pytest.raises(AnsibleRuntimeError, match=r"fail requested \(h2\)"):
+            _parse(plugin, inventory, tmp_path, self.SCRIPT, strictness="full")
+        #
+        plugin.display.error_as_warning.assert_not_called()
+        plugin.display.warning.assert_not_called()
+        assert _facts(inventory, "h1") == {"done": True}
+        assert _facts(inventory, "h3") == {}
+
+    @known_bug("when-non-boolean")
+    def test_host_other_errors(self, plugin, inventory, tmp_path):
+        """With ``strictness: host``, an error in a condition skips the host."""
+        script = [
+            {"action": "stop", "when": "(inventory_hostname == 'h2') | ternary(2, 0)"},
+            {"action": "set_fact", "name": "done", "value": True},
+        ]
+        #
+        _parse(plugin, inventory, tmp_path, script, strictness="host")
+        #
+        assert _facts(inventory, "h1") == {"done": True}
+        assert _facts(inventory, "h3") == {"done": True}
+
+
+class TestVariables:
+    """Tests for the variables available to the script."""
+
+    def test_precedence(self, plugin, inventory, tmp_path):
+        """Host variables override those of the host's groups; a child \
+                group's override its parent's, which override ``all``'s."""
+        for name in ("a", "b", "c", "d"):
+            inventory.set_variable("all", name, "all")
+        for name in ("a", "b", "c"):
+            inventory.set_variable("parent", name, "parent")
+        for name in ("a", "b"):
+            inventory.set_variable("child", name, "child")
+        inventory.set_variable("h1", "a", "host")
+        script = [
+            {"action": "set_fact", "name": "r_" + name, "value": "{{ %s }}" % name}
+            for name in ("a", "b", "c", "d")
+        ]
+        #
+        _parse(plugin, inventory, tmp_path, script)
+        #
+        facts = _facts(inventory, "h1")
+        assert [facts["r_" + n] for n in "abcd"] == ["host", "child", "parent", "all"]
+
+    def test_all_without_groups(self, plugin, inventory, tmp_path):
+        """A host that is in no group gets the variables of ``all``."""
+        inventory.set_variable("all", "a", "all")
+        script = [{"action": "set_fact", "name": "r", "value": "{{ a }}"}]
+        #
+        _parse(plugin, inventory, tmp_path, script)
+        #
+        assert _facts(inventory, "h3")["r"] == "all"
+
+    def test_all_member(self, plugin, inventory, tmp_path):
+        """A host that is already a member of ``all`` gets its variables."""
+        inventory.reconcile_inventory()
+        inventory.set_variable("all", "a", "all")
+        inventory.set_variable("parent", "a", "parent")
+        script = [{"action": "set_fact", "name": "r", "value": "{{ a }}"}]
+        #
+        _parse(plugin, inventory, tmp_path, script)
+        #
+        assert [_facts(inventory, h)["r"] for h in ("h1", "h2", "h3")] == [
+            "parent",
+            "parent",
+            "all",
+        ]
+
+    def test_magic_variables(self, plugin, inventory, tmp_path):
+        """The host's name and groups are available."""
+        script = [
+            {"action": "set_fact", "name": "name", "value": "{{ inventory_hostname }}"},
+            {"action": "set_fact", "name": "groups", "value": "{{ group_names }}"},
+        ]
+        #
+        _parse(plugin, inventory, tmp_path, script)
+        #
+        assert _facts(inventory, "h1") == {"name": "h1", "groups": ["child", "parent"]}
+
+    def test_group_names_not_updated(self, plugin, inventory, tmp_path):
+        """``group_names`` doesn't include the groups the script adds the host \
+                to.
+
+        This records the current behaviour: the host's variables are read
+        once, before the script runs.
+        """
+        script = [
+            {"action": "create_group", "group": "g", "add_host": True},
+            {"action": "set_fact", "name": "groups", "value": "{{ group_names }}"},
+        ]
+        #
+        _parse(plugin, inventory, tmp_path, script)
+        #
+        assert _members(inventory, "g") == ["h1", "h2", "h3"]
+        assert _facts(inventory, "h2")["groups"] == ["parent"]
+
+
+class TestRename:
+    """Tests for the renaming of hosts by the plugin."""
+
+    def test_after_all_hosts(self, plugin, inventory, tmp_path):
+        """Hosts are renamed once the script has run for every host."""
+        seen = []
+        exec_for_host = plugin.exec_for_host
+
+        def spy(host, *args):
+            seen.append((host, sorted(inventory.hosts)))
+            return exec_for_host(host, *args)
+
+        plugin.exec_for_host = spy
+        script = [{"action": "rename_host", "name": "{{ inventory_hostname }}x"}]
+        #
+        _parse(plugin, inventory, tmp_path, script)
+        #
+        assert seen == [(h, ["h1", "h2", "h3"]) for h in ("h1", "h2", "h3")]
+        assert sorted(inventory.hosts) == ["h1x", "h2x", "h3x"]
+        assert _members(inventory, "child") == ["h1x"]
+        assert _summary(plugin) == (
+            "reconstructed: source.yml: 3 hosts, 0 groups created, 3 renamed, "
+            "0 skipped"
+        )
+
+    def test_case_only(self, plugin, inventory, tmp_path):
+        """A rename that only changes the case of the name is skipped.
+
+        This records the current behaviour: the host keeps its name, and the
+        rename isn't counted.
+        """
+        script = [
+            {
+                "action": "rename_host",
+                "name": "H1",
+                "when": "inventory_hostname == 'h1'",
+            }
+        ]
+        #
+        _parse(plugin, inventory, tmp_path, script)
+        #
+        assert sorted(inventory.hosts) == ["h1", "h2", "h3"]
+        assert ", 0 renamed," in _summary(plugin)
+
+    @pytest.mark.parametrize("strictness", ["host", "full"])
+    def test_duplicate(self, plugin, inventory, tmp_path, strictness):
+        """A rename to a name that already exists aborts the whole source.
+
+        This records the current behaviour: the error is raised whatever the
+        strictness, after the renames that come before it were applied.
+        """
+        script = [
+            {"action": "rename_host", "name": "a", "when": "inventory_hostname != 'h3'"}
+        ]
+        #
+        with pytest.raises(AnsibleRuntimeError, match="duplicate host name a"):
+            _parse(plugin, inventory, tmp_path, script, strictness=strictness)
+        #
+        assert sorted(inventory.hosts) == ["a", "h2", "h3"]
+
+
+class TestDisplay:
+    """Tests for what the plugin displays, depending on the verbosity."""
+
+    SCRIPT = [
+        {"action": "create_group", "group": "g", "run_once": True},
+        {
+            "action": "block",
+            "loop": ["a"],
+            "block": [{"action": "create_group", "group": "g_{{ item }}"}],
+            "rescue": [{"action": "stop"}],
+        },
+    ]
+    """A small script, with a block."""
+
+    def test_summary(self, inventory, tmp_path):
+        """The summary counts the hosts, groups created, hosts renamed and \
+                hosts skipped."""
+        plugin = _plugin()
+        script = [
+            {
+                "action": "create_group",
+                "group": "g_{{ inventory_hostname }}",
+                "when": "inventory_hostname != 'h3'",
+            },
+            {
+                "action": "rename_host",
+                "name": "x",
+                "when": "inventory_hostname == 'h1'",
+            },
+            {"action": "fail", "when": "inventory_hostname == 'h2'"},
+        ]
+        #
+        _parse(plugin, inventory, tmp_path, script)
+        #
+        assert _summary(plugin) == (
+            "reconstructed: source.yml: 3 hosts, 2 groups created, 1 renamed, "
+            "1 skipped"
+        )
+
+    @pytest.mark.parametrize("verbosity, dumped", [(3, False), (4, True)])
+    def test_dump(self, inventory, tmp_path, verbosity, dumped):
+        """The parsed program is displayed with verbosity 4."""
+        plugin = _plugin(verbosity)
+        #
+        _parse(plugin, inventory, tmp_path, self.SCRIPT)
+        #
+        calls = plugin.display.vvvv.call_args_list
+        if not dumped:
+            assert calls == []
+            return
+        assert calls == [
+            mock.call(
+                "reconstructed: source.yml: parsed program:\n"
+                "\n"
+                "  {run_once}\n"
+                "  create_group(group='g',add_host=False)\n"
+                "  \n"
+                "  {loop[item]: ['a']}\n"
+                "  block(...):\n"
+                "    block:\n"
+                "      create_group(group='g_{{ item }}',add_host=False)\n"
+                "    rescue:\n"
+                "      stop()\n"
+                "\n"
+            )
+        ]
+
+    @pytest.mark.parametrize("verbosity, traced", [(2, []), (3, ["h1", "h3"])])
+    def test_trace_option(self, inventory, tmp_path, verbosity, traced):
+        """The hosts that match ``trace_hosts`` are traced with verbosity 3."""
+        plugin = _plugin(verbosity)
+        #
+        _parse(plugin, inventory, tmp_path, self.SCRIPT, trace_hosts=["h1", "*3"])
+        #
+        hosts = [c.kwargs["host"] for c in plugin.display.vvv.call_args_list]
+        assert sorted(set(hosts)) == traced
+
+    def test_trace_environment(self, inventory, tmp_path, monkeypatch):
+        """``trace_hosts`` can be set through the environment."""
+        monkeypatch.setenv("RECONSTRUCTED_TRACE_HOSTS", "h2")
+        plugin = _plugin(3)
+        #
+        _parse(plugin, inventory, tmp_path, self.SCRIPT)
+        #
+        lines = [
+            (c.kwargs["host"], c.args[0]) for c in plugin.display.vvv.call_args_list
+        ]
+        assert lines == [
+            ("h2", "script source.yml"),
+            ("h2", "  create_group g"),
+            ("h2", "    run_once: already executed, skipped"),
+            ("h2", "  block"),
+            ("h2", "    loop: ['a']"),
+            ("h2", "    item='a'"),
+            ("h2", "      block:"),
+            ("h2", "        create_group g_{{ item }}"),
+            ("h2", "          group g_a: exists"),
+        ]
+
+
+def test_run_once(plugin, inventory, tmp_path):
+    """An instruction with ``run_once`` only runs for the first host."""
+    script = [
+        {"action": "create_group", "group": "g", "add_host": True, "run_once": True}
+    ]
+    #
+    _parse(plugin, inventory, tmp_path, script)
+    #
+    assert _members(inventory, "g") == ["h1"]
+
+
+def test_stop(plugin, inventory, tmp_path):
+    """A ``stop`` ends the script for the host, and the next hosts are \
+            processed."""
+    script = [
+        {"action": "stop", "when": "inventory_hostname == 'h2'"},
+        {"action": "set_fact", "name": "done", "value": True},
+    ]
+    #
+    _parse(plugin, inventory, tmp_path, script)
+    #
+    assert [_facts(inventory, h) for h in ("h1", "h2", "h3")] == [
+        {"done": True},
+        {},
+        {"done": True},
+    ]
+    assert _summary(plugin).endswith(", 0 skipped")

@@ -9,6 +9,7 @@ from ansible.errors import AnsibleError, AnsibleParserError, AnsibleRuntimeError
 from ansible.inventory.data import InventoryData
 from ansible.parsing.dataloader import DataLoader
 from ansible.plugins.loader import inventory_loader
+from ansible.utils.display import Display
 
 from . import known_bug
 
@@ -36,7 +37,7 @@ def _plugin(verbosity=0):
         verbosity: the verbosity the mock display reports
     """
     plugin = inventory_loader.get("reconstructed")
-    plugin.display = mock.MagicMock(verbosity=verbosity)
+    plugin.display = mock.MagicMock(spec=Display, verbosity=verbosity)
     return plugin
 
 
@@ -183,9 +184,14 @@ class TestStrictness:
                 and the other hosts are processed."""
         _parse(plugin, inventory, tmp_path, self.SCRIPT, strictness="host")
         #
-        warning = plugin.display.error_as_warning.call_args
-        assert warning.args[0] == "reconstructed - error on host h2"
-        assert str(warning.args[1]) == "fail requested (h2)"
+        if hasattr(Display, "error_as_warning"):
+            warning = plugin.display.error_as_warning.call_args
+            assert warning.args[0] == "reconstructed - error on host h2"
+            assert str(warning.args[1]) == "fail requested (h2)"
+        else:
+            plugin.display.warning.assert_called_once_with(
+                "reconstructed - error on host h2: fail requested (h2)"
+            )
         assert _facts(inventory, "h1") == {"done": True}
         assert _facts(inventory, "h2") == {}
         assert _facts(inventory, "h3") == {"done": True}
@@ -220,8 +226,7 @@ class TestStrictness:
         with pytest.raises(AnsibleRuntimeError, match=r"fail requested \(h2\)"):
             _parse(plugin, inventory, tmp_path, self.SCRIPT, strictness="full")
         #
-        plugin.display.error_as_warning.assert_not_called()
-        plugin.display.warning.assert_not_called()
+        assert [c for c in plugin.display.mock_calls if "warning" in c[0]] == []
         assert _facts(inventory, "h1") == {"done": True}
         assert _facts(inventory, "h3") == {}
 
@@ -358,6 +363,28 @@ class TestRename:
         #
         assert sorted(inventory.hosts) == ["h1", "h2", "h3"]
         assert ", 0 renamed," in _summary(plugin)
+
+    @known_bug("rename-chain")
+    @pytest.mark.parametrize(
+        "new_names",
+        [{"a": "b", "b": "c"}, {"a": "b", "b": "a"}],
+        ids=["chain", "swap"],
+    )
+    def test_existing_names(self, plugin, tmp_path, new_names):
+        """A host can be renamed to the name of another host that is renamed \
+                too."""
+        inventory = InventoryData()
+        for host, new_name in new_names.items():
+            inventory.add_host(host)
+            inventory.set_variable(host, "old", host)
+            inventory.set_variable(host, "new", new_name)
+        script = [{"action": "rename_host", "name": "{{ new }}"}]
+        #
+        _parse(plugin, inventory, tmp_path, script)
+        #
+        assert {h: _facts(inventory, h)["old"] for h in inventory.hosts} == {
+            new: old for old, new in new_names.items()
+        }
 
     @pytest.mark.parametrize("strictness", ["host", "full"])
     def test_duplicate(self, plugin, inventory, tmp_path, strictness):

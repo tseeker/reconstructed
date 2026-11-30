@@ -1,7 +1,7 @@
 """Unit tests for the ``create_group`` instruction."""
 import pytest
 from unittest import mock
-from ansible.errors import AnsibleError, AnsibleParserError, AnsibleRuntimeError
+from ansible.errors import AnsibleParserError, AnsibleRuntimeError
 from ansible.inventory.data import InventoryData
 
 from . import known_bug, parse_script, reconstructed, run_script
@@ -105,15 +105,15 @@ class TestParse:
         with pytest.raises(AnsibleParserError):
             _parse(inventory, group="g", add_host=value)
 
-    def test_empty_name(self, inventory):
-        """An empty group name passes parsing.
-
-        This records the current behaviour: the error only occurs when the
-        script runs (see ``TestExecute.test_empty_name``).
-        """
-        instr = _parse(inventory, group="")
+    @known_bug("empty-group-name")
+    @pytest.mark.parametrize("field", ["group", "parent"])
+    @pytest.mark.parametrize("value", ["", "   "], ids=["empty", "spaces"])
+    def test_empty_name(self, inventory, field, value):
+        """An empty name is an invalid group name."""
+        fields = {"group": "g", field: value}
         #
-        assert instr._group_name == ""
+        with pytest.raises(AnsibleParserError, match="invalid group name"):
+            _parse(inventory, **fields)
 
 
 class TestRepresentation:
@@ -190,15 +190,21 @@ class TestExecute:
         with pytest.raises(AnsibleRuntimeError, match="did not coalesce"):
             run_script(inventory, script, "h1")
 
-    def test_empty_name(self, inventory):
-        """An empty group name causes an error when the script runs.
-
-        This records the current behaviour: the name passes parsing, and the
-        error comes from the inventory.
-        """
-        script = [{"action": "create_group", "group": ""}]
+    @known_bug("empty-group-name")
+    @pytest.mark.parametrize("template", ["{{ '' }}", "{{ '  ' }}"])
+    def test_templated_empty_name(self, inventory, template):
+        """A template that renders an empty name causes the same error as \
+                other invalid names."""
+        script = [{"action": "create_group", "group": template}]
         #
-        with pytest.raises(AnsibleError, match="empty"):
+        with pytest.raises(AnsibleRuntimeError, match="not a valid group name"):
+            run_script(inventory, script, "h1")
+
+    def test_templated_empty_parent(self, inventory):
+        """A template that renders an empty parent name causes an error."""
+        script = [{"action": "create_group", "group": "g", "parent": "{{ '' }}"}]
+        #
+        with pytest.raises(AnsibleRuntimeError):
             run_script(inventory, script, "h1")
 
     @pytest.mark.parametrize("value", [True, False])

@@ -1205,19 +1205,19 @@ class TestScript:
         assert sorted(self._facts(inventory, "h1")) == ["f_a", "f_b"]
         assert self._facts(inventory, "h2") == {}
 
+    @known_bug("run-once-false-condition")
     def test_run_once_false_condition(self, inventory):
         """An instruction with ``run_once`` whose condition is false for the \
-                first host doesn't run for the next hosts.
-
-        This records the current behaviour: ``run_once`` counts the
-        instruction as executed before its condition is checked.
-        """
+                first host runs for the first host where it is true, and for \
+                that host only."""
+        inventory.add_host("h3")
         instructions = parse_script(
             inventory, [self._fact("f", when="x == 2", run_once=True)]
         )
         #
-        run_instructions(instructions, "h1", {"x": 1})
-        run_instructions(instructions, "h2", {"x": 2})
+        for host, x in (("h1", 1), ("h2", 2), ("h3", 2)):
+            run_instructions(instructions, host, {"x": x})
         #
         assert self._facts(inventory, "h1") == {}
-        assert self._facts(inventory, "h2") == {}
+        assert self._facts(inventory, "h2") == {"f": True}
+        assert self._facts(inventory, "h3") == {}

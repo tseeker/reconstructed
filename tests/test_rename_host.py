@@ -59,18 +59,11 @@ class TestParse:
         assert instr._name == name
         assert instr._name_may_be_template is is_template
 
+    @known_bug("rename-range-syntax")
     def test_range_syntax(self, inventory):
-        """Range syntax is accepted as part of a literal host name.
-
-        This records the current behaviour: the host would be named
-        ``web[1:3]``, as no range is expanded.
-        """
-        instr = _parse(inventory, name="web[1:3]")
-        #
-        context = reconstructed.Context({})
-        instr.run_for("h1", context)
-        #
-        assert context.new_name == "web[1:3]"
+        """A name that uses range syntax is not a valid host name."""
+        with pytest.raises(AnsibleParserError, match="not a valid host name"):
+            _parse(inventory, name="web[1:3]")
 
 
 class TestRepresentation:
@@ -114,6 +107,15 @@ class TestExecute:
     def test_templated_invalid(self, inventory):
         """A template must render a valid host name."""
         script = [{"action": "rename_host", "name": "{{ 'a b' }}"}]
+        #
+        with pytest.raises(AnsibleRuntimeError, match="not a valid host name"):
+            run_script(inventory, script, "h1")
+
+    @known_bug("rename-range-syntax")
+    def test_templated_range_syntax(self, inventory):
+        """A template that renders a name that uses range syntax causes an \
+                error."""
+        script = [{"action": "rename_host", "name": "{{ 'web[1:3]' }}"}]
         #
         with pytest.raises(AnsibleRuntimeError, match="not a valid host name"):
             run_script(inventory, script, "h1")
@@ -239,18 +241,14 @@ class TestRenameHost:
         #
         assert inventory.get_host("web").address == "web"
 
+    @known_bug("rename-custom-address")
     def test_custom_address(self, plugin, inventory):
-        """A host's custom address is replaced with the new name.
-
-        This records the current behaviour, which may not be intended: the
-        address is never copied: the custom address is lost, and the new
-        host's address is its name.
-        """
+        """A host's custom address is kept."""
         inventory.get_host("h1").address = "192.0.2.1"
         #
         plugin.rename_host("h1", "web")
         #
-        assert inventory.get_host("web").address == "web"
+        assert inventory.get_host("web").address == "192.0.2.1"
 
     @known_bug("host-group-name-clash")
     def test_name_of_a_group(self, plugin, inventory):

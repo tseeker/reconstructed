@@ -75,6 +75,16 @@ class TestParse:
         with pytest.raises(AnsibleParserError, match="invalid group name"):
             _parse(inventory, **fields)
 
+    @known_bug("empty-group-name")
+    @pytest.mark.parametrize("field", ["group", "child"])
+    @pytest.mark.parametrize("value", ["", "   "], ids=["empty", "spaces"])
+    def test_empty_name(self, inventory, field, value):
+        """An empty name is an invalid group name."""
+        fields = {"group": "parent", "child": "child", field: value}
+        #
+        with pytest.raises(AnsibleParserError, match="invalid group name"):
+            _parse(inventory, **fields)
+
     def test_static_names(self, inventory):
         """Names that cannot be templates are stripped."""
         instr = _parse(inventory, group=" parent ", child=" child ")
@@ -154,6 +164,15 @@ class TestExecute:
             run_script(inventory, [record], "h1")
         #
         assert "nope" not in inventory.groups
+
+    @pytest.mark.parametrize("field", ["group", "child"])
+    def test_templated_empty(self, inventory, field):
+        """Templates that render an empty name cause an error."""
+        record = {"action": "add_child", "group": "parent", "child": "child"}
+        record[field] = "{{ '' }}"
+        #
+        with pytest.raises(AnsibleRuntimeError):
+            run_script(inventory, [record], "h1")
 
     def test_child_is_a_host(self, inventory):
         """A host's name is not accepted as the child."""

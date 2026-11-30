@@ -1141,9 +1141,7 @@ class InventoryModule(BaseInventoryPlugin):
             except AnsibleError as e:
                 if self.get_option("strictness") == "full":
                     raise
-                self.display.warning(
-                    "reconstructed - error on host %s: %s" % (host, repr(e))
-                )
+                self.warn_host_error(host, e)
                 continue
             if new_name is not None:
                 rename.append((host, new_name))
@@ -1152,6 +1150,21 @@ class InventoryModule(BaseInventoryPlugin):
             if old_name.lower() == new_name.lower():
                 continue
             self.rename_host(old_name, new_name)
+
+    def warn_host_error(self, host, error):
+        """Display the error that caused a host to be skipped as a warning.
+
+        Args:
+            host: the name of the host that was skipped
+            error: the exception that interrupted the script
+        """
+        message = "reconstructed - error on host %s" % (host,)
+        if hasattr(self.display, "error_as_warning"):
+            # ansible-core 2.19+ keeps the details of some errors in their
+            # causes, which only this method displays.
+            self.display.error_as_warning(message, error)
+        else:
+            self.display.warning("%s: %s" % (message, error))
 
     def exec_for_host(self, host, instructions):
         """Execute the program for a single host.

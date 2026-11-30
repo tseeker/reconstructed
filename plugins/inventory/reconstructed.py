@@ -1,5 +1,8 @@
 import abc
+import contextlib
 import copy
+import os
+from fnmatch import fnmatchcase
 
 from ansible import constants as C
 from ansible.errors import AnsibleParserError, AnsibleRuntimeError, AnsibleError
@@ -105,6 +108,21 @@ DOCUMENTATION = """
         required: False
         choices: ['host', 'full']
         default: host
+      trace_hosts:
+        description:
+        - Shell-style patterns matching the names of the hosts whose
+          script execution must be traced. Names are matched as they are
+          before the script runs, independently of C(rename_host).
+        - The trace is displayed with verbosity 3 (C(-vvv)) or higher.
+          Independently of this option, the plugin displays a summary for
+          each inventory source with verbosity 2 (C(-vv)) or higher, and the
+          parsed program with verbosity 4 (C(-vvvv)) or higher.
+        required: False
+        type: list
+        elements: str
+        default: []
+        env:
+          - name: RECONSTRUCTED_TRACE_HOSTS
 """
 
 INSTR_COMMON_FIELDS = ("action", "loop", "loop_var", "run_once", "vars", "when")
@@ -128,22 +146,77 @@ INSTR_FIELDS = {k: set(v + INSTR_COMMON_FIELDS) for k, v in INSTR_OWN_FIELDS.ite
 """All supported fields for each instruction, including common and specific fields."""
 
 
+class Tracer:
+    """Trace of a script's execution for a single host.
+
+    Lines are displayed with verbosity 3, prefixed with the host's name and
+    indented according to the nesting of the instructions.
+    """
+
+    def __init__(self, display, host_name):
+        """Initialize the tracer.
+
+        Args:
+            display: the display instance to write to
+            host_name: the name of the host being traced
+        """
+        self._display = display
+        self._host_name = host_name
+        self._depth = 0
+
+    def __call__(self, message, *args):
+        """Display a line of the trace.
+
+        Args:
+            message: the line, or a format string if arguments follow
+            args: the format string's arguments
+        """
+        if args:
+            message = message % args
+        self._display.vvv("  " * self._depth + message, host=self._host_name)
+
+    @contextlib.contextmanager
+    def nested(self):
+        """Indent the lines traced within the ``with`` block."""
+        self._depth += 1
+        try:
+            yield
+        finally:
+            self._depth -= 1
+
+
+class NoTracer:
+    """Tracer for hosts that are not traced, which formats and displays nothing."""
+
+    def __call__(self, message, *args):
+        pass
+
+    def nested(self):
+        return contextlib.nullcontext()
+
+
+NO_TRACE = NoTracer()
+"""The tracer shared by all hosts that are not traced."""
+
+
 class Context:
     """Script execution context.
 
     This class contains the script's context when it is executed for a given
-    host. This includes the variable storage instance as well as the host's new
-    name  if a ``rename_host`` instruction has been executed.
+    host. This includes the variable storage instance, the host's new name if a
+    ``rename_host`` instruction has been executed, and the tracer.
     """
 
-    def __init__(self, host_vars):
+    def __init__(self, host_vars, trace=NO_TRACE):
         """Initialize the context.
 
         Args:
             host_vars: the host variables
+            trace: the tracer for the host
         """
         self.variables = VariableStorage(host_vars)
         self.new_name = None
+        self.trace = trace
 
 
 class VariableStorage:
@@ -273,6 +346,25 @@ class RcInstruction(abc.ABC):
     def repr_instruction_only(self):
         """Builds a compact debugging representation of the instruction itself."""
         return "%s()" % (self._action,)
+
+    def trace_label(self):
+        """Builds the line that introduces the instruction in a host's trace.
+
+        The line contains the action and the fields that identify what it
+        applies to, as written in the script; the trace shows their values
+        after the instruction runs.
+        """
+        return " ".join(
+            [self._action] + [" ".join(f.split()) for f in self.trace_fields()]
+        )
+
+    def trace_fields(self):
+        """Return the fields that identify what the instruction applies to.
+
+        Returns:
+            a list of strings, possibly empty
+        """
+        return []
 
     def dump(self):
         """Builds a representation of the instruction over multiple lines.
@@ -511,30 +603,33 @@ class RcInstruction(abc.ABC):
             ``True`` if execution must continue, ``False`` if it must be
             interrupted
         """
-        if self._executed_once is True:
-            return True
-        if self._executed_once is False:
-            self._executed_once = True
-        # Save previous loop and local variables state
-        context.variables._script_stack_push(self._save)
-        try:
-            # Instructions without loops
-            if self._loop is None:
-                self._display.vvvv("%s : running action %s" % (host_name, self._action))
-                return self.run_iteration(host_name, context)
-            # Loop over all values
-            for value in self.evaluate_loop(host_name, context.variables):
-                self._display.vvvv(
-                    "%s : running action %s for item %s"
-                    % (host_name, self._action, repr(value))
-                )
-                context.variables[self._loop_var] = value
-                if not self.run_iteration(host_name, context):
-                    return False
-            return True
-        finally:
-            # Restore loop variable state
-            context.variables._script_stack_pop()
+        trace = context.trace
+        trace(self.trace_label())
+        with trace.nested():
+            if self._executed_once is True:
+                trace("run_once: already executed, skipped")
+                return True
+            if self._executed_once is False:
+                self._executed_once = True
+            # Save previous loop and local variables state
+            context.variables._script_stack_push(self._save)
+            try:
+                # Instructions without loops
+                if self._loop is None:
+                    return self.run_iteration(host_name, context)
+                # Loop over all values
+                values = self.evaluate_loop(host_name, context.variables)
+                trace("loop: %r", values)
+                for value in values:
+                    trace("%s=%r", self._loop_var, value)
+                    with trace.nested():
+                        context.variables[self._loop_var] = value
+                        if not self.run_iteration(host_name, context):
+                            return False
+                return True
+            finally:
+                # Restore loop variable state
+                context.variables._script_stack_pop()
 
     def run_iteration(self, host_name, context):
         """Check the condition if it exists, then run the instruction.
@@ -547,17 +642,16 @@ class RcInstruction(abc.ABC):
             ``True`` if execution must continue, ``False`` if it must be
             interrupted
         """
+        trace = context.trace
         self.compute_locals(context.variables)
-        if self.evaluate_condition(host_name, context.variables):
-            rv = self.execute_action(host_name, context)
-            if not rv:
-                self._display.vvvvv(
-                    "%s : action %s returned False, stopping"
-                    % (host_name, self._action)
-                )
-        else:
-            rv = True
-        return rv
+        for key in self._vars:
+            trace("var %s = %r", key, context.variables.cache[key])
+        if not self.evaluate_condition(host_name, context.variables):
+            trace("when %r: false, skipped", self._condition)
+            return True
+        if self._condition is not None:
+            trace("when %r: true", self._condition)
+        return self.execute_action(host_name, context)
 
     def evaluate_condition(self, host_name, variables):
         """Evaluate the condition for an instruction's execution.
@@ -580,12 +674,7 @@ class RcInstruction(abc.ABC):
             # The wrapper is a new string, which the templar would not render
             # unless it inherits the trust of the condition it was built from.
             template = trust_as_template(template)
-        rv = boolean(t.template(template))
-        self._display.vvvvv(
-            "host %s, action %s, condition %s evaluating to %s"
-            % (host_name, self._action, repr(self._condition), repr(rv))
-        )
-        return rv
+        return boolean(t.template(template))
 
     def compute_locals(self, variables):
         """Compute local variables.
@@ -600,7 +689,6 @@ class RcInstruction(abc.ABC):
         for key, value in self._vars.items():
             result = self._templar.template(value)
             variables[key] = result
-            self._display.vvvv("- set local variable %s to %s" % (key, result))
 
     def evaluate_loop(self, host_name, variables):
         """Evaluate the values to iterate over when a ``loop`` is defined.
@@ -612,10 +700,6 @@ class RcInstruction(abc.ABC):
         Returns:
             the list of items to iterate over
         """
-        self._display.vvvvv(
-            "host %s, action %s, evaluating loop template %s"
-            % (host_name, self._action, repr(self._loop))
-        )
         self._templar.available_variables = variables.cache
         value = self._templar.template(self._loop)
         if not isinstance(value, list):
@@ -695,6 +779,9 @@ class RciCreateGroup(RcInstruction):
         output += ",add_host=" + repr(self._add_host) + ")"
         return output
 
+    def trace_fields(self):
+        return [self._group_name]
+
     def parse_action(self, record):
         assert self._group_mbt is None and self._group_name is None
         assert self._parent_mbt is None and self._parent_name is None
@@ -719,14 +806,15 @@ class RciCreateGroup(RcInstruction):
         name = self.get_templated_group(
             context.variables, self._group_mbt, self._group_name
         )
+        effects = ["exists" if name in self._inventory.groups else "created"]
         self._inventory.add_group(name)
-        self._display.vvv("- created group %s" % (name,))
         if self._parent_name is not None:
             self._inventory.add_child(parent, name)
-            self._display.vvv("- added group %s to %s" % (name, parent))
+            effects.append("child of " + parent)
         if self._add_host:
             self._inventory.add_child(name, host_name)
-            self._display.vvv("- added host %s to %s" % (host_name, name))
+            effects.append("host added")
+        context.trace("group %s: %s", name, ", ".join(effects))
         return True
 
 
@@ -741,6 +829,9 @@ class RciAddHost(RcInstruction):
     def repr_instruction_only(self):
         return "%s(group=%s)" % (self._action, repr(self._group))
 
+    def trace_fields(self):
+        return [self._group]
+
     def parse_action(self, record):
         assert self._may_be_template is None and self._group is None
         self._may_be_template, self._group = self.parse_group_name(record, "group")
@@ -751,7 +842,7 @@ class RciAddHost(RcInstruction):
             context.variables, self._may_be_template, self._group, must_exist=True
         )
         self._inventory.add_child(name, host_name)
-        self._display.vvv("- added host %s to %s" % (host_name, name))
+        context.trace("host added to group %s", name)
         return True
 
 
@@ -772,6 +863,9 @@ class RciAddChild(RcInstruction):
             repr(self._child_name),
         )
 
+    def trace_fields(self):
+        return [self._child_name, "to", self._group_name]
+
     def parse_action(self, record):
         assert self._group_mbt is None and self._group_name is None
         assert self._child_mbt is None and self._child_name is None
@@ -788,7 +882,7 @@ class RciAddChild(RcInstruction):
             context.variables, self._child_mbt, self._child_name, must_exist=True
         )
         self._inventory.add_child(group, child)
-        self._display.vvv("- added group %s to %s" % (child, group))
+        context.trace("group %s added to group %s", child, group)
         return True
 
 
@@ -809,6 +903,9 @@ class RciSetVarOrFact(RcInstruction):
             repr(self._var_name),
             repr(self._var_value),
         )
+
+    def trace_fields(self):
+        return [self._var_name]
 
     def parse_action(self, record):
         assert (
@@ -858,10 +955,7 @@ class RciSetVarOrFact(RcInstruction):
             context.variables._set_host_var(name, value)
         else:
             context.variables[name] = value
-        self._display.vvv(
-            "- set %s %s to %s"
-            % ("fact" if self._is_fact else "var", name, repr(value))
-        )
+        context.trace("%s %s = %r", "fact" if self._is_fact else "var", name, value)
         return True
 
 
@@ -875,7 +969,7 @@ class RciStop(RcInstruction):
         pass
 
     def execute_action(self, host_name, context):
-        self._display.vvv("- stopped execution")
+        context.trace("script stopped")
         return False
 
 
@@ -925,7 +1019,7 @@ class RciFail(RcInstruction):
         else:
             self._templar.available_variables = context.variables.cache
             message = self._templar.template(self._message)
-        self._display.vvv("- failed with message %s" % (message,))
+        context.trace("failed: %s", message)
         raise AnsibleRuntimeError(message)
 
 
@@ -936,6 +1030,12 @@ class RciRenameHost(RcInstruction):
         super().__init__(inventory, templar, display, "rename_host")
         self._name = None
         self._name_may_be_template = None
+
+    def repr_instruction_only(self):
+        return "%s(name=%s)" % (self._action, repr(self._name))
+
+    def trace_fields(self):
+        return [self._name]
 
     def parse_action(self, record):
         assert self._name is None and self._name_may_be_template is None
@@ -964,7 +1064,7 @@ class RciRenameHost(RcInstruction):
                 )
         else:
             name = self._name
-        self._display.vvv("- renaming host %s to %s" % (host_name, name))
+        context.trace("host renamed to %s once all hosts are processed", name)
         context.new_name = name
         return True
 
@@ -1055,20 +1155,24 @@ class RciBlock(RcInstruction):
 
     def execute_action(self, host_name, context):
         assert not (self._block is None or self._rescue is None or self._always is None)
+        trace = context.trace
         try:
             try:
-                self._display.vvv("- running 'block' instructions")
-                return self.run_section(self._block, host_name, context)
+                trace("block:")
+                with trace.nested():
+                    return self.run_section(self._block, host_name, context)
             except AnsibleError as e:
                 if not self._rescue:
-                    self._display.vvv("- block failed")
                     raise
-                self._display.vvv("- block failed, running 'rescue' instructions")
+                trace("rescue, after error: %s", e)
                 context.variables["reconstructed_error"] = str(e)
-                return self.run_section(self._rescue, host_name, context)
+                with trace.nested():
+                    return self.run_section(self._rescue, host_name, context)
         finally:
-            self._display.vvv("- block exited, running 'always' instructions")
-            self.run_section(self._always, host_name, context)
+            if self._always:
+                trace("always:")
+            with trace.nested():
+                self.run_section(self._always, host_name, context)
 
     def run_section(self, section, host_name, context):
         """Execute a single section.
@@ -1124,6 +1228,7 @@ class InventoryModule(BaseInventoryPlugin):
     def parse(self, inventory, loader, path, cache=True):
         super().parse(inventory, loader, path, cache)
         self._read_config_data(path)
+        source = os.path.basename(path)
         # Read the program
         instr_src = self.get_option("instructions")
         instructions = []
@@ -1131,25 +1236,63 @@ class InventoryModule(BaseInventoryPlugin):
             instructions.append(
                 parse_instruction(self.inventory, self.templar, self.display, record)
             )
-        self.dump_program(instructions)
+        if self.display.verbosity >= 4:
+            self.dump_program(source, instructions)
+        if self.display.verbosity >= 3:
+            trace_patterns = self.get_option("trace_hosts")
+        else:
+            trace_patterns = []
         # Execute it for each host
+        groups_before = len(self.inventory.groups)
+        hosts = list(inventory.hosts)
         rename = []
-        for host in inventory.hosts:
-            self.display.vvv("executing reconstructed script for %s" % (host,))
+        skipped = 0
+        for host in hosts:
+            trace = self.get_tracer(host, trace_patterns)
+            trace("script %s", source)
             try:
-                new_name = self.exec_for_host(host, instructions)
+                with trace.nested():
+                    new_name = self.exec_for_host(host, instructions, trace)
             except AnsibleError as e:
                 if self.get_option("strictness") == "full":
                     raise
                 self.warn_host_error(host, e)
+                skipped += 1
                 continue
             if new_name is not None:
                 rename.append((host, new_name))
         # Rename hosts
+        renamed = 0
         for old_name, new_name in rename:
             if old_name.lower() == new_name.lower():
                 continue
             self.rename_host(old_name, new_name)
+            renamed += 1
+        self.display.vv(
+            "reconstructed: %s: %d hosts, %d groups created, %d renamed, %d skipped"
+            % (
+                source,
+                len(hosts),
+                len(self.inventory.groups) - groups_before,
+                renamed,
+                skipped,
+            )
+        )
+
+    def get_tracer(self, host, patterns):
+        """Return the tracer for a host.
+
+        Args:
+            host: the name of the host, before the script runs
+            patterns: the shell-style patterns of the hosts to trace
+
+        Returns:
+            a tracer that displays the host's trace if its name matches one of
+            the patterns, or one that displays nothing otherwise
+        """
+        if any(fnmatchcase(host, pattern) for pattern in patterns):
+            return Tracer(self.display, host)
+        return NO_TRACE
 
     def warn_host_error(self, host, error):
         """Display the error that caused a host to be skipped as a warning.
@@ -1166,7 +1309,7 @@ class InventoryModule(BaseInventoryPlugin):
         else:
             self.display.warning("%s: %s" % (message, error))
 
-    def exec_for_host(self, host, instructions):
+    def exec_for_host(self, host, instructions, trace=NO_TRACE):
         """Execute the program for a single host.
 
         This method initialises a variable storage instance from the host's
@@ -1175,6 +1318,7 @@ class InventoryModule(BaseInventoryPlugin):
         Args:
             host: the name of the host to execute for
             instructions: the list of instructions to execute
+            trace: the tracer for the host
         """
         host_obj = self.inventory.get_host(host)
         host_vars = host_obj.get_vars()
@@ -1182,32 +1326,29 @@ class InventoryModule(BaseInventoryPlugin):
         if not any(g.name == "all" for g in host_groups):
             host_groups.append(self.inventory.groups["all"])
         group_vars = get_group_vars(host_groups)
-        context = Context(combine_vars(group_vars, host_vars))
+        context = Context(combine_vars(group_vars, host_vars), trace)
         for instruction in instructions:
             if not instruction.run_for(host, context):
                 break
         return context.new_name
 
-    def dump_program(self, instructions):
-        """Dump the whole program to the log, depending on verbosity level.
-
-        This method will dump the program to the log. If verbosity is at level
-        3, the dump will be written using `repr`. If it is 4 or higher, it will
-        be dumped in a much more readable, albeit longer,  form.
+    def dump_program(self, source, instructions):
+        """Dump the whole program with verbosity 4.
 
         Args:
+            source: the name of the inventory source
             instructions: the list of instructions in the program
         """
-        if self.display.verbosity < 4:
-            if self.display.verbosity == 3:
-                self.display.vvv("parsed program: " + repr(instructions))
-            return
         output = []
         for pos, instr in enumerate(instructions):
             if pos:
                 output.append("")
             output.extend(instr.dump())
-        self.display.vvvv("parsed program:\n\n" + "\n".join("  " + s for s in output))
+        # The trailing empty line separates the program from what follows.
+        self.display.vvvv(
+            "reconstructed: %s: parsed program:\n\n%s\n\n"
+            % (source, "\n".join("  " + s for s in output))
+        )
 
     def rename_host(self, old_name, new_name):
         """Renames a host.
@@ -1221,7 +1362,6 @@ class InventoryModule(BaseInventoryPlugin):
         """
         if self.inventory.get_host(new_name) is not None:
             raise AnsibleRuntimeError("duplicate host name %s" % (new_name,))
-        self.display.vvv("renaming host %s to %s" % (old_name, new_name))
         host = self.inventory.get_host(old_name)
         group_names = []
         for g in host.get_groups():

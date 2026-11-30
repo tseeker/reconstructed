@@ -622,6 +622,7 @@ class TestRunIteration:
         """If the condition is not satisfied, ``True`` is returned but the \
                 action is not executed."""
         hn = object()
+        instr._condition = "cond"
         instr.evaluate_condition.return_value = False
         #
         rv = instr.run_iteration(hn, context)
@@ -629,13 +630,14 @@ class TestRunIteration:
         instr.compute_locals.assert_called_once_with(context.variables)
         instr.evaluate_condition.assert_called_once_with(hn, context.variables)
         instr.execute_action.assert_not_called()
-        instr._display.vvvvv.assert_not_called()
+        context.trace.assert_called_once_with("when %r: false, skipped", "cond")
         assert rv is True
 
     def test_run_cond_true(self, instr, context):
         """If the condition is satisfied, the action is executed and its \
                 return value is returned."""
         hn = object()
+        instr._condition = "cond"
         instr.evaluate_condition.return_value = True
         #
         rv = instr.run_iteration(hn, context)
@@ -643,23 +645,44 @@ class TestRunIteration:
         instr.compute_locals.assert_called_once_with(context.variables)
         instr.evaluate_condition.assert_called_once_with(hn, context.variables)
         instr.execute_action.assert_called_once_with(hn, context)
-        instr._display.vvvvv.assert_not_called()
+        context.trace.assert_called_once_with("when %r: true", "cond")
+        assert rv is instr.execute_action.return_value
+
+    def test_run_no_cond(self, instr, context):
+        """Without a condition, the action is executed and nothing is traced \
+                about the condition."""
+        hn = object()
+        instr.evaluate_condition.return_value = True
+        #
+        rv = instr.run_iteration(hn, context)
+        #
+        instr.execute_action.assert_called_once_with(hn, context)
+        context.trace.assert_not_called()
         assert rv is instr.execute_action.return_value
 
     def test_run_interrupt(self, instr, context):
-        """If the condition is satisfied and the action returns ``False``, a \
-                debug message is displayed."""
+        """If the action returns ``False``, so does the method."""
         hn = object()
         instr.evaluate_condition.return_value = True
         instr.execute_action.return_value = False
         #
         rv = instr.run_iteration(hn, context)
         #
-        instr.compute_locals.assert_called_once_with(context.variables)
-        instr.evaluate_condition.assert_called_once_with(hn, context.variables)
         instr.execute_action.assert_called_once_with(hn, context)
-        instr._display.vvvvv.assert_called_once()
         assert rv is False
+
+    def test_trace_locals(self, instr, context):
+        """The value of each local variable is traced once computed."""
+        instr._vars = {"a": "{{ x }}", "b": "{{ y }}"}
+        context.variables.cache = {"a": 1, "b": 2}
+        instr.evaluate_condition.return_value = True
+        #
+        instr.run_iteration(object(), context)
+        #
+        assert context.trace.call_args_list == [
+            mock.call("var %s = %r", "a", 1),
+            mock.call("var %s = %r", "b", 2),
+        ]
 
 
 class TestEvaluateCondition:

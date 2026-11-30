@@ -195,6 +195,42 @@ of the action it is bound to if the condition isn't satisfied. The condition
 is evaluated once for each iteration of a loop. All local variables defined
 using `vars` are available for use in the condition.
 
+### Tracing
+
+With verbosity 2 (`-vv`) or higher, the plugin displays a summary for each
+script: the number of hosts it ran for, of groups it created, of hosts it
+renamed and of hosts it skipped because of an error. With verbosity 4
+(`-vvvv`) or higher, it also displays the parsed script.
+
+The execution of a script can be traced for some hosts, selected by the
+`trace_hosts` option: a list of shell-style patterns matching the names the
+hosts have before the script runs. The option may be set in the script's file
+or through the `RECONSTRUCTED_TRACE_HOSTS` environment variable, as a
+comma-separated list:
+
+```bash
+RECONSTRUCTED_TRACE_HOSTS='vm-ldap-*,localhost' ansible-inventory -vvv --graph
+```
+
+With verbosity 3 (`-vvv`) or higher, the trace of each selected host is then
+displayed. It lists the instructions, the value of local variables, the
+result of conditions, loop items, `block` sections and the effects of each
+action:
+
+```
+<vm-ldap-1> script 01-groups.yml
+<vm-ldap-1>   set_fact inv__managed
+<vm-ldap-1>     fact inv__managed = True
+<vm-ldap-1>   stop
+<vm-ldap-1>     when 'not inv__managed': false, skipped
+<vm-ldap-1>   create_group svc_{{ inv__service }}
+<vm-ldap-1>     group svc_ldap: created, child of by_service, host added
+```
+
+Like Ansible's other verbose messages, the summary, the parsed script and the
+trace are written to the standard output unless `verbose_to_stderr` is
+enabled, which `ansible-inventory --list` requires to keep its output valid.
+
 ## To do
 
   * `create_group.add_host` should allow Jinja templates

@@ -11,6 +11,7 @@ tags: [ inventory, group, plugin ]
 repository: https://github.com/tseeker/reconstructed
 issues: https://github.com/tseeker/reconstructed/issues
 build_ignore:
+  - .forgejo
   - example/collections
   - .pytest_cache
   - .pre-commit-config.yaml

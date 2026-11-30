@@ -1,6 +1,5 @@
 import abc
 import copy
-from collections.abc import MutableMapping
 
 from ansible import constants as C
 from ansible.errors import AnsibleParserError, AnsibleRuntimeError, AnsibleError
@@ -10,6 +9,13 @@ from ansible.module_utils.parsing.convert_bool import boolean
 from ansible.parsing.utils import addresses
 from ansible.plugins.inventory import BaseInventoryPlugin
 from ansible.utils.vars import isidentifier, combine_vars
+
+try:
+    from ansible.template import is_trusted_as_template, trust_as_template
+except ImportError:
+    # ansible-core < 2.19 renders any template, trusted or not.
+    is_trusted_as_template = lambda _: False
+    trust_as_template = None
 
 DOCUMENTATION = """
     name: reconstructed
@@ -140,7 +146,7 @@ class Context:
         self.new_name = None
 
 
-class VariableStorage(MutableMapping):
+class VariableStorage:
     """Variable storage and cache.
 
     This class implements storage for local variables, with the ability to save
@@ -157,7 +163,8 @@ class VariableStorage(MutableMapping):
         self._host_vars = host_vars
         self._script_vars = {}
         self._script_stack = []
-        self._cache = host_vars.copy()
+        # The templar's variables: ansible-core 2.19+ requires a plain dict.
+        self.cache = host_vars.copy()
 
     def _script_stack_push(self, variables):
         """Push the state of some local variables to the stack.
@@ -198,8 +205,8 @@ class VariableStorage(MutableMapping):
             else:
                 unchanged += 1
         if unchanged != len(restore):
-            self._cache = self._host_vars.copy()
-            self._cache.update(self._script_vars)
+            self.cache = self._host_vars.copy()
+            self.cache.update(self._script_vars)
 
     def _set_host_var(self, name, value):
         """Set a host variable.
@@ -217,36 +224,11 @@ class VariableStorage(MutableMapping):
         """
         self._host_vars[name] = value
         if name not in self._script_vars:
-            self._cache[name] = value
-
-    def __getitem__(self, k):
-        return self._cache[k]
+            self.cache[name] = value
 
     def __setitem__(self, k, v):
         self._script_vars[k] = v
-        self._cache[k] = v
-
-    def __delitem__(self, k):
-        del self._script_vars[k]
-        if k in self._host_vars:
-            self._cache[k] = self._host_vars[k]
-        else:
-            del self._cache[k]
-
-    def __iter__(self):
-        return self._cache.__iter__()
-
-    def __len__(self):
-        return len(self._cache)
-
-    def keys(self):
-        return self._cache.keys()
-
-    def items(self):
-        return self._cache.items()
-
-    def values(self):
-        return self._cache.values()
+        self.cache[k] = v
 
 
 class RcInstruction(abc.ABC):
@@ -592,8 +574,12 @@ class RcInstruction(abc.ABC):
         if self._condition is None:
             return True
         t = self._templar
-        t.available_variables = variables
+        t.available_variables = variables.cache
         template = "{{%s}}" % (self._condition,)
+        if is_trusted_as_template(self._condition):
+            # The wrapper is a new string, which the templar would not render
+            # unless it inherits the trust of the condition it was built from.
+            template = trust_as_template(template)
         rv = boolean(t.template(template, disable_lookups=False))
         self._display.vvvvv(
             "host %s, action %s, condition %s evaluating to %s"
@@ -610,7 +596,7 @@ class RcInstruction(abc.ABC):
         Args:
             variables: the variable storage instance
         """
-        self._templar.available_variables = variables
+        self._templar.available_variables = variables.cache
         for key, value in self._vars.items():
             result = self._templar.template(value)
             variables[key] = result
@@ -630,7 +616,7 @@ class RcInstruction(abc.ABC):
             "host %s, action %s, evaluating loop template %s"
             % (host_name, self._action, repr(self._loop))
         )
-        self._templar.available_variables = variables
+        self._templar.available_variables = variables.cache
         value = self._templar.template(self._loop, disable_lookups=False)
         if not isinstance(value, list):
             raise AnsibleRuntimeError(
@@ -654,7 +640,7 @@ class RcInstruction(abc.ABC):
             the name of the group
         """
         if may_be_template:
-            self._templar.available_variables = variables
+            self._templar.available_variables = variables.cache
             real_name = self._templar.template(name)
             if not isinstance(real_name, string_types):
                 raise AnsibleRuntimeError(
@@ -852,7 +838,7 @@ class RciSetVarOrFact(RcInstruction):
             or self._name_may_be_template is None
             or self._var_value is None
         )
-        self._templar.available_variables = context.variables
+        self._templar.available_variables = context.variables.cache
         if self._name_may_be_template:
             name = self._templar.template(self._var_name)
             if not isinstance(name, string_types):
@@ -910,7 +896,7 @@ class RciDebug(RcInstruction):
         self._message = record["msg"]
 
     def execute_action(self, host_name, context):
-        self._templar.available_variables = context.variables
+        self._templar.available_variables = context.variables.cache
         message = self._templar.template(self._message)
         # The standard output may carry the inventory itself.
         self._display.display("%s: %s" % (host_name, message), stderr=True)
@@ -937,7 +923,7 @@ class RciFail(RcInstruction):
         if self._message is None:
             message = "fail requested (%s)" % (host_name,)
         else:
-            self._templar.available_variables = context.variables
+            self._templar.available_variables = context.variables.cache
             message = self._templar.template(self._message)
         self._display.vvv("- failed with message %s" % (message,))
         raise AnsibleRuntimeError(message)
@@ -959,7 +945,7 @@ class RciRenameHost(RcInstruction):
         if not isinstance(name, string_types):
             raise AnsibleParserError("%s: 'name' must be a string" % (self._action,))
         nmbt = self._templar.is_possibly_template(name)
-        if not (nmbt or addresses.patterns['hostname'].match(name)):
+        if not (nmbt or addresses.patterns["hostname"].match(name)):
             raise AnsibleParserError(
                 "%s: '%s' is not a valid host name" % (self._action, name)
             )
@@ -970,9 +956,9 @@ class RciRenameHost(RcInstruction):
         if context.new_name is not None:
             raise AnsibleRuntimeError("Host has already been renamed")
         if self._name_may_be_template:
-            self._templar.available_variables = context.variables
+            self._templar.available_variables = context.variables.cache
             name = self._templar.template(self._name)
-            if not addresses.patterns['hostname'].match(name):
+            if not addresses.patterns["hostname"].match(name):
                 raise AnsibleRuntimeError(
                     "%s: '%s' is not a valid host name" % (self._action, name)
                 )
@@ -1226,7 +1212,7 @@ class InventoryModule(BaseInventoryPlugin):
         host = self.inventory.get_host(old_name)
         group_names = []
         for g in host.get_groups():
-            if g.name == 'all':
+            if g.name == "all":
                 continue
             if old_name in g.host_names:
                 group_names.append(g.name)

@@ -6,7 +6,7 @@ from ansible.module_utils.parsing.convert_bool import boolean
 from ansible.parsing.dataloader import DataLoader
 from ansible.template import Templar
 
-from . import reconstructed
+from . import reconstructed, trust_as_template
 
 
 class _Instruction(reconstructed.RcInstruction):
@@ -696,13 +696,13 @@ class TestEvaluateCondition:
         """When there is a condition, the template is evaluated, and the \
                 results are converted to a boolean and returned."""
         cond = "abc"
-        variables = object()
+        variables = mock.MagicMock()
         host_name = object()
         instr._condition = cond
         #
         rv = instr.evaluate_condition(host_name, variables)
         #
-        assert instr._templar.available_variables is variables
+        assert instr._templar.available_variables is variables.cache
         instr._templar.template.assert_called_once_with(
             f"{{{{{cond}}}}}", disable_lookups=False
         )
@@ -740,11 +740,25 @@ class TestEvaluateConditionTemplar:
     )
     def test_condition(self, instr, cond, value, expected):
         """The condition is evaluated with the variables."""
-        instr._condition = cond
+        instr._condition = trust_as_template(cond)
+        variables = reconstructed.VariableStorage({"value": value})
         #
-        rv = instr.evaluate_condition("host", {"value": value})
+        rv = instr.evaluate_condition("host", variables)
         #
         assert rv is expected
+
+    @pytest.mark.skipif(
+        reconstructed.trust_as_template is None,
+        reason="ansible-core < 2.19 has no template trust",
+    )
+    def test_untrusted_condition(self, instr):
+        """An untrusted condition does not become trusted when it is wrapped \
+                into a template, so it is not rendered."""
+        instr._condition = "value == 1"
+        variables = reconstructed.VariableStorage({"value": 1})
+        #
+        with pytest.raises(TypeError):
+            instr.evaluate_condition("host", variables)
 
 
 class TestComputeLocals:
@@ -767,7 +781,7 @@ class TestComputeLocals:
         #
         instr.compute_locals(variables)
         #
-        assert instr._templar.available_variables is variables
+        assert instr._templar.available_variables is variables.cache
         assert instr._templar.template.call_args_list == [
             mock.call(obj2),
             mock.call(obj4),
@@ -785,7 +799,7 @@ class TestEvaluateLoop:
         """When a list is returned by the template's evaluation, it is \
                 passed on by the method."""
         iv = object()
-        v = object()
+        v = mock.MagicMock()
         erv = []
         instr._loop = iv
         instr._templar.available_variables = None
@@ -793,7 +807,7 @@ class TestEvaluateLoop:
         #
         rv = instr.evaluate_loop("test", v)
         #
-        assert instr._templar.available_variables is v
+        assert instr._templar.available_variables is v.cache
         instr._templar.template.assert_called_once_with(iv, disable_lookups=False)
         assert rv is erv
 
@@ -801,7 +815,7 @@ class TestEvaluateLoop:
         """When something that isn't a list is returned by the template's \
                 evaluation, an Ansible runtime error occurs."""
         iv = object()
-        v = object()
+        v = mock.MagicMock()
         erv = {}
         instr._loop = iv
         instr._templar.available_variables = None
@@ -810,7 +824,7 @@ class TestEvaluateLoop:
         with pytest.raises(AnsibleRuntimeError):
             instr.evaluate_loop("test", v)
         #
-        assert instr._templar.available_variables is v
+        assert instr._templar.available_variables is v.cache
         instr._templar.template.assert_called_once_with(iv, disable_lookups=False)
 
 
@@ -918,11 +932,11 @@ class TestGetTemplatedGroup:
         with pytest.raises(AnsibleRuntimeError):
             instr.get_templated_group(variables, True, name)
         #
-        assert instr._templar.available_variables is variables
+        assert instr._templar.available_variables is variables.cache
         instr._templar.template.assert_called_once_with(name)
         reconstructed.C.findall.assert_not_called()
 
-    def test_template_invalid_name(self, instr):
+    def test_template_invalid_name(self, instr, variables):
         name = "abc"
         instr._templar.template.return_value = name + "rv"
         reconstructed.C.INVALID_VARIABLE_NAMES.findall.return_value = True
@@ -930,7 +944,7 @@ class TestGetTemplatedGroup:
         with pytest.raises(AnsibleRuntimeError):
             instr.get_templated_group(variables, True, name)
         #
-        assert instr._templar.available_variables is variables
+        assert instr._templar.available_variables is variables.cache
         instr._templar.template.assert_called_once_with(name)
         reconstructed.C.INVALID_VARIABLE_NAMES.findall.assert_called_once_with(
             name + "rv"
@@ -946,7 +960,7 @@ class TestGetTemplatedGroup:
         #
         rv = instr.get_templated_group(variables, True, name)
         #
-        assert instr._templar.available_variables is variables
+        assert instr._templar.available_variables is variables.cache
         instr._templar.template.assert_called_once_with(name)
         reconstructed.C.INVALID_VARIABLE_NAMES.findall.assert_called_once_with(t_output)
         assert rv == t_output

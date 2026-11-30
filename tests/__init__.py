@@ -8,3 +8,11 @@ sys.path.insert(
 )
 
 import reconstructed
+
+try:
+    from ansible.template import trust_as_template
+except ImportError:
+
+    def trust_as_template(value):
+        """ansible-core < 2.19 has no template trust: return the value as-is."""
+        return value

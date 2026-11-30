@@ -5,7 +5,7 @@ from ansible.errors import AnsibleParserError
 from ansible.parsing.dataloader import DataLoader
 from ansible.template import Templar
 
-from . import reconstructed
+from . import reconstructed, trust_as_template
 
 
 @pytest.fixture
@@ -20,7 +20,7 @@ def instr():
 def context():
     """Create a mock execution context."""
     c = mock.MagicMock()
-    c.variables = {"value": 12}
+    c.variables = reconstructed.VariableStorage({"value": 12})
     return c
 
 
@@ -53,7 +53,9 @@ def test_parse_instruction():
 def test_execute(instr, context):
     """The templated message is displayed on the standard error with the \
             host's name, and the execution continues."""
-    instr.parse_action({"action": "debug", "msg": "value is {{ value }}"})
+    instr.parse_action(
+        {"action": "debug", "msg": trust_as_template("value is {{ value }}")}
+    )
     #
     rv = instr.execute_action("host", context)
     #

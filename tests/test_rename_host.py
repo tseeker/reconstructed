@@ -243,7 +243,8 @@ class TestRenameHost:
         """A host's custom address is replaced with the new name.
 
         This records the current behaviour, which may not be intended: the
-        address is only copied when it is the host's name.
+        address is never copied: the custom address is lost, and the new
+        host's address is its name.
         """
         inventory.get_host("h1").address = "192.0.2.1"
         #

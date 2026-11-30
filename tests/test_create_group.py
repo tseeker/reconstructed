@@ -99,7 +99,7 @@ class TestParse:
         assert instr._add_host is value
 
     @known_bug("create-group-add-host-unchecked")
-    @pytest.mark.parametrize("value", ["no", "yes", 1])
+    @pytest.mark.parametrize("value", ["no", "yes", 1, None])
     def test_add_host_not_a_boolean(self, inventory, value):
         """An ``add_host`` flag that is not a boolean is rejected."""
         with pytest.raises(AnsibleParserError):

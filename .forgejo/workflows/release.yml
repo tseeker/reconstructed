@@ -1,0 +1,154 @@
+# When a version tag (v1.2.3) is pushed, build the collection and publish it
+# as a release of this repository, described by the changelog's section for
+# that version. The tagged commit must be on master, the tag must match the
+# collection's version, and the section must exist. Drafts of the release left
+# by a failed run are replaced, so the job may be run again for the same tag.
+
+name: Release
+
+on:    # yamllint disable-line rule:truthy
+  push:
+    tags: [ v* ]
+
+jobs:
+
+  release:
+    runs-on: debian
+    env:
+      # Ansible refuses to run unless the locale's encoding is UTF-8.
+      LC_ALL: C.UTF-8
+      TAG: ${{ github.ref_name }}
+    steps:
+
+      # The whole history is fetched, so that the tagged commit can be found
+      # in master's.
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check that the tagged commit is on master
+        run: git merge-base --is-ancestor HEAD origin/master
+
+      # The release notes are the lines between the version's "## <version>"
+      # header and the next header.
+      - name: Check the version and extract the release notes
+        run: |
+          python3 - <<'EOF'
+          import os
+          import re
+          import sys
+
+          tag = os.environ["TAG"]
+          version = tag[1:]
+          with open("galaxy.yml") as f:
+              match = re.search(r"^version:\s*(\S+)\s*$", f.read(), re.M)
+          if not match or match.group(1) != version:
+              sys.exit(
+                  "Tag %s does not match the collection's version (%s)."
+                  % (tag, match.group(1) if match else "none")
+              )
+
+          notes = None
+          with open("CHANGELOG.md") as f:
+              for line in f:
+                  if line.startswith("## "):
+                      if notes is not None:
+                          break
+                      if line[3:].split()[:1] == [version]:
+                          notes = []
+                  elif notes is not None:
+                      notes.append(line)
+          notes = "".join(notes or []).strip()
+          if not notes:
+              sys.exit("CHANGELOG.md has no section for %s." % version)
+          with open("/tmp/notes.md", "w") as f:
+              f.write(notes + "\n")
+          EOF
+
+      - name: Build the collection
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends python3-venv
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install ansible-core
+          /tmp/venv/bin/ansible-galaxy collection build --output-path /tmp/dist
+
+      # A previous run that failed after creating the release leaves it as a
+      # draft, which would block this one: delete it. Only drafts are deleted,
+      # checked again right before the deletion; a published release for the
+      # tag makes the next step fail instead.
+      - name: Delete the drafts of this release left by previous runs
+        env:
+          API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
+          TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'EOF'
+          import json
+          import os
+          import urllib.request
+
+          api = os.environ["API"]
+          tag = os.environ["TAG"]
+
+
+          def call(method, path):
+              request = urllib.request.Request(
+                  api + path,
+                  method=method,
+                  headers={"Authorization": "token " + os.environ["TOKEN"]},
+              )
+              with urllib.request.urlopen(request) as response:
+                  body = response.read()
+              return json.loads(body) if body else None
+
+
+          def is_draft(release):
+              return release["draft"] is True and release["tag_name"] == tag
+
+
+          # Collect the drafts first: deleting while paging would shift pages.
+          drafts = []
+          page = 1
+          while True:
+              releases = call("GET", "/releases?limit=50&page=%d" % page)
+              if not releases:
+                  break
+              drafts.extend(r["id"] for r in releases if is_draft(r))
+              page += 1
+          for draft in drafts:
+              if is_draft(call("GET", "/releases/%d" % draft)):
+                  print("Deleting draft release %d" % draft)
+                  call("DELETE", "/releases/%d" % draft)
+          EOF
+
+      # The release is created as a draft, and only published once the
+      # archive has been uploaded.
+      - name: Publish the release
+        env:
+          API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
+          TOKEN: ${{ github.token }}
+        run: |
+          api() {
+            curl -sS --fail-with-body -H "Authorization: token $TOKEN" "$@"
+          }
+          python3 - > /tmp/release.json <<'EOF'
+          import json
+          import os
+
+          with open("/tmp/notes.md") as f:
+              notes = f.read()
+          tag = os.environ["TAG"]
+          print(json.dumps(
+              {"tag_name": tag, "name": tag[1:], "body": notes, "draft": True}
+          ))
+          EOF
+          id="$(api -H 'Content-Type: application/json' \
+              --data @/tmp/release.json "$API/releases" \
+              | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')"
+          for archive in /tmp/dist/*.tar.gz; do
+            api -F "attachment=@$archive" \
+                "$API/releases/$id/assets?name=$(basename "$archive")"
+          done
+          api -X PATCH -H 'Content-Type: application/json' \
+              --data '{"draft": false}' "$API/releases/$id"

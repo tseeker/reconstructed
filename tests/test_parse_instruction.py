@@ -1,5 +1,6 @@
 """Unit tests for ``parse_instruction``, the table of instructions and their \
 documentation."""
+import os
 import re
 
 import pytest
@@ -164,6 +165,16 @@ def _documented_actions():
             if action in reconstructed.INSTR_OWN_FIELDS:
                 result[action] = paragraph
     return result
+
+
+@known_bug("doc-strictness")
+def test_readme_strictness():
+    """The README documents the ``strictness`` option."""
+    readme = os.path.join(os.path.dirname(__file__), "..", "README.md")
+    with open(readme) as f:
+        text = f.read()
+    #
+    assert "strictness" in text
 
 
 def test_documented_actions():

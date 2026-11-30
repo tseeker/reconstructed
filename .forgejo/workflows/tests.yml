@@ -55,8 +55,9 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@v4
 
-      # The test container gets the job's proxy settings, and a UTF-8 locale,
-      # without which Ansible refuses to run.
+      # The matrix's version is combined with requirements-dev.txt's
+      # constraint. The test container gets the job's proxy settings, and a
+      # UTF-8 locale, without which Ansible refuses to run.
       - name: Run the tests
         env:
           VERSION: ${{ matrix.ansible-core }}
@@ -76,6 +77,6 @@ jobs:
                 mkdir /src
                 cd /src
                 tar -x
-                pip install "$SPEC" pytest
+                pip install -r requirements-dev.txt "$SPEC"
                 python -m pytest tests
               '

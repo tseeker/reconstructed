@@ -100,6 +100,38 @@ def run_script(inventory, script, host, host_vars=None, trace=reconstructed.NO_T
     return run_instructions(parse_script(inventory, script), host, host_vars, trace)
 
 
+ISSUES_URL = "https://git.nocternity.net/projects/reconstructed/issues/"
+"""Base URL of the repository's issues."""
+
+KNOWN_BUGS = {
+    "null-value-assert": 8,
+    "when-non-boolean": 9,
+    "host-group-name-clash": 10,
+    "group-self-child": 11,
+    "block-locals-ignored": 12,
+    "block-scope-leak": 13,
+    "always-stop-ignored": 14,
+    "create-group-add-host-unchecked": 15,
+    "malformed-instruction-errors": 16,
+    "rename-non-string": 17,
+    "rename-chain": 18,
+    "rename-duplicate-target": 19,
+    "rename-case-only": 20,
+    "rename-custom-address": 21,
+    "skipped-host-rollback": 22,
+    "group-names-stale": 23,
+    "empty-group-name": 24,
+    "rename-range-syntax": 25,
+    "run-once-false-condition": 26,
+    "deprecated-core-imports": 27,
+    "rename-implicit-localhost": 28,
+    "doc-rename-host-name-field": 29,
+    "doc-strictness": 30,
+    "doc-fail-message-field": 31,
+}
+"""Number of the issue that reports each known bug, by slug."""
+
+
 def known_bug(slug):
     """Mark a test that fails because of a known bug in the plugin.
 
@@ -110,9 +142,10 @@ def known_bug(slug):
     failures themselves.
 
     Args:
-        slug: the bug's identifier
+        slug: the bug's identifier, a key of ``KNOWN_BUGS``
     """
-    reason = "known bug " + slug
+    issue = KNOWN_BUGS[slug]
+    reason = "known bug %s, #%d: %s%d" % (slug, issue, ISSUES_URL, issue)
     if os.environ.get("RECONSTRUCTED_RUN_KNOWN_BUGS"):
         return pytest.mark.xfail(strict=True, reason=reason)
     return pytest.mark.skip(reason=reason)

@@ -195,3 +195,48 @@ class TestStack:
         assert store.cache[v_name] is v_initial
         assert v_name in store._script_vars
         assert store._script_vars[v_name] is v_initial
+
+
+class TestSetHostVar:
+    """Tests for ``_set_host_var``, which sets a host variable."""
+
+    @pytest.fixture
+    def host_vars(self):
+        """A set of fake host vars to use."""
+        return {"var1": "value1"}
+
+    @pytest.fixture
+    def store(self, host_vars):
+        """A store initialized with the host variables above."""
+        return reconstructed.VariableStorage(host_vars)
+
+    @pytest.mark.parametrize("name", ["var1", "var2"])
+    def test_set(self, host_vars, store, name):
+        """The variable is set in the host variables and in the cache."""
+        store._set_host_var(name, "new")
+        #
+        assert host_vars[name] == "new"
+        assert store.cache[name] == "new"
+        assert name not in store._script_vars
+
+    def test_hidden_by_local(self, host_vars, store):
+        """A local variable of the same name hides the new value."""
+        store["var1"] = "local"
+        #
+        store._set_host_var("var1", "new")
+        #
+        assert host_vars["var1"] == "new"
+        assert store.cache["var1"] == "local"
+        assert store._script_vars["var1"] == "local"
+
+    def test_local_out_of_scope(self, host_vars, store):
+        """The new value is visible once the local variable that hid it goes \
+                out of scope."""
+        store._script_stack_push(("var1",))
+        store["var1"] = "local"
+        store._set_host_var("var1", "new")
+        #
+        store._script_stack_pop()
+        #
+        assert store.cache["var1"] == "new"
+        assert "var1" not in store._script_vars

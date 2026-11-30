@@ -2,10 +2,18 @@
 import pytest
 from unittest import mock
 from ansible.errors import AnsibleParserError, AnsibleRuntimeError
+from ansible.inventory.data import InventoryData
 from ansible.parsing.dataloader import DataLoader
 from ansible.template import Templar
 
-from . import reconstructed, trust_as_template
+from . import (
+    known_bug,
+    parse_script,
+    reconstructed,
+    run_instructions,
+    run_script,
+    trust_as_template,
+)
 
 
 class _Instruction(reconstructed.RcInstruction):
@@ -982,3 +990,234 @@ class TestGetTemplatedGroup:
         instr._templar.template.assert_called_once_with(name)
         reconstructed.C.INVALID_VARIABLE_NAMES.findall.assert_called_once_with(t_output)
         assert rv == t_output
+
+
+# ------------------------------------------------------------------------------
+
+
+class TestScript:
+    """Flow control of instructions in scripts, with a real templar, inventory \
+            and variable storage."""
+
+    @pytest.fixture(autouse=True)
+    def mock_isidentifier(self):
+        """Keep the plugin's real ``isidentifier``."""
+
+    @pytest.fixture
+    def inventory(self):
+        """An inventory with two hosts."""
+        inventory = InventoryData()
+        inventory.add_host("h1")
+        inventory.add_host("h2")
+        return inventory
+
+    @staticmethod
+    def _fact(name, value=True, **fields):
+        """Build a ``set_fact`` instruction."""
+        record = {"action": "set_fact", "name": name, "value": value}
+        record.update(fields)
+        return record
+
+    @staticmethod
+    def _facts(inventory, host="h1"):
+        """Return the facts set on a host by a script."""
+        return {
+            k: v
+            for k, v in inventory.get_host(host).vars.items()
+            if k not in ("inventory_file", "inventory_dir")
+        }
+
+    def test_loop_restores_variable(self, inventory):
+        """The loop variable gets its previous value back after the loop, or \
+                is undefined again if it had none."""
+        script = [
+            {"action": "set_var", "name": "item", "value": "before"},
+            self._fact("in_{{ item }}", loop=["a", "b"]),
+            self._fact("after_{{ item }}"),
+            self._fact("v_{{ v }}", loop=["c"], loop_var="v"),
+            self._fact("v_after", when="v is undefined"),
+        ]
+        #
+        run_script(inventory, script, "h1")
+        #
+        assert sorted(self._facts(inventory)) == [
+            "after_before",
+            "in_a",
+            "in_b",
+            "v_after",
+            "v_c",
+        ]
+
+    def test_nested_loops(self, inventory):
+        """A nested loop restores the outer loop's variable."""
+        script = [
+            {
+                "action": "block",
+                "loop": ["x", "y"],
+                "block": [
+                    self._fact("in_{{ item }}", loop=["a", "b"]),
+                    self._fact("out_{{ item }}"),
+                ],
+            },
+            self._fact("after", when="item is undefined"),
+        ]
+        #
+        run_script(inventory, script, "h1")
+        #
+        assert sorted(self._facts(inventory)) == [
+            "after",
+            "in_a",
+            "in_b",
+            "out_x",
+            "out_y",
+        ]
+
+    def test_vars_restore(self, inventory):
+        """Variables defined by ``vars`` hide host variables and outer \
+                variables of the same name until the instruction ends."""
+        script = [
+            {
+                "action": "block",
+                "vars": {"x": "outer"},
+                "block": [
+                    self._fact("inner", "{{ x }}", vars={"x": "inner"}),
+                    self._fact("outer", "{{ x }}"),
+                ],
+            },
+            self._fact("after", "{{ x }}"),
+        ]
+        #
+        run_script(inventory, script, "h1", {"x": "host"})
+        #
+        assert self._facts(inventory) == {
+            "inner": "inner",
+            "outer": "outer",
+            "after": "host",
+        }
+
+    def test_vars_order(self, inventory):
+        """Variables are computed in order, so they can use the variables \
+                defined before them."""
+        script = [
+            self._fact(
+                "x",
+                "{{ c }}",
+                vars={"a": "1", "b": "{{ a ~ '2' }}", "c": "{{ b ~ 3 }}"},
+            )
+        ]
+        #
+        run_script(inventory, script, "h1")
+        #
+        assert self._facts(inventory) == {"x": "123"}
+
+    def test_vars_per_item(self, inventory):
+        """Variables are computed for each item of a loop, before the \
+                condition is checked."""
+        script = [
+            self._fact(
+                "{{ name }}",
+                loop=["a", "b", "c"],
+                vars={"name": "f_{{ item }}"},
+                when="name != 'f_b'",
+            )
+        ]
+        #
+        run_script(inventory, script, "h1")
+        #
+        assert sorted(self._facts(inventory)) == ["f_a", "f_c"]
+
+    def test_literal_loop_templated(self, inventory):
+        """The items of a literal loop list are rendered."""
+        script = [self._fact("f_{{ item }}", loop=["{{ 'a' ~ 'b' }}", "c"])]
+        #
+        run_script(inventory, script, "h1")
+        #
+        assert sorted(self._facts(inventory)) == ["f_ab", "f_c"]
+
+    def test_templated_loop(self, inventory):
+        """A loop may be a template that renders a list."""
+        script = [self._fact("f_{{ item }}", loop="{{ names | sort }}")]
+        #
+        run_script(inventory, script, "h1", {"names": ["b", "a"]})
+        #
+        assert sorted(self._facts(inventory)) == ["f_a", "f_b"]
+
+    def test_templated_loop_not_a_list(self, inventory):
+        """A loop template that renders something other than a list causes an \
+                error."""
+        script = [self._fact("f", loop="{{ names }}")]
+        #
+        with pytest.raises(AnsibleRuntimeError, match="did not evaluate to a list"):
+            run_script(inventory, script, "h1", {"names": "a"})
+
+    @pytest.mark.parametrize(
+        "condition, expected",
+        [("true", True), ("1", True), ("'yes'", True), ("false", False), ("0", False)],
+    )
+    def test_condition(self, inventory, condition, expected):
+        """A condition may render anything that Ansible considers a boolean."""
+        run_script(inventory, [self._fact("f", when=condition)], "h1")
+        #
+        assert ("f" in self._facts(inventory)) is expected
+
+    def test_condition_undefined(self, inventory):
+        """A condition that uses an undefined variable causes an error that a \
+                ``rescue`` section can handle."""
+        script = [
+            {
+                "action": "block",
+                "block": [self._fact("f", when="nope")],
+                "rescue": [self._fact("rescued")],
+            }
+        ]
+        #
+        run_script(inventory, script, "h1")
+        #
+        assert self._facts(inventory) == {"rescued": True}
+
+    @known_bug("when-non-boolean")
+    @pytest.mark.parametrize("condition", ["2", "[1]"])
+    def test_condition_not_a_boolean(self, inventory, condition):
+        """A condition that doesn't render a boolean causes an error that a \
+                ``rescue`` section can handle."""
+        script = [
+            {
+                "action": "block",
+                "block": [self._fact("f", when=condition)],
+                "rescue": [self._fact("rescued")],
+            }
+        ]
+        #
+        run_script(inventory, script, "h1")
+        #
+        assert self._facts(inventory) == {"rescued": True}
+
+    def test_run_once(self, inventory):
+        """An instruction with ``run_once`` only runs for the first host, with \
+                all the items of its loop."""
+        instructions = parse_script(
+            inventory, [self._fact("f_{{ item }}", loop=["a", "b"], run_once=True)]
+        )
+        #
+        run_instructions(instructions, "h1")
+        run_instructions(instructions, "h2")
+        #
+        assert sorted(self._facts(inventory, "h1")) == ["f_a", "f_b"]
+        assert self._facts(inventory, "h2") == {}
+
+    def test_run_once_false_condition(self, inventory):
+        """An instruction with ``run_once`` whose condition is false for the \
+                first host doesn't run for the next hosts.
+
+        This records the current behaviour: ``run_once`` counts the
+        instruction as executed before its condition is checked.
+        """
+        instructions = parse_script(
+            inventory, [self._fact("f", when="x == 2", run_once=True)]
+        )
+        #
+        run_instructions(instructions, "h1", {"x": 1})
+        run_instructions(instructions, "h2", {"x": 2})
+        #
+        assert self._facts(inventory, "h1") == {}
+        assert self._facts(inventory, "h2") == {}

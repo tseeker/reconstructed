@@ -28,37 +28,72 @@ def test_tables_match():
     assert set(reconstructed.INSTR_FIELDS) == set(reconstructed.INSTR_OWN_FIELDS)
 
 
-@pytest.mark.parametrize("action", sorted(reconstructed.INSTR_OWN_FIELDS))
-def test_all_fields(action):
-    """Each action accepts the common fields and its own fields."""
-    own = reconstructed.INSTR_OWN_FIELDS[action]
-    #
-    assert reconstructed.INSTR_FIELDS[action] == set(
-        reconstructed.INSTR_COMMON_FIELDS + own
+_MINIMAL = {
+    "add_child": ({"group": "a", "child": "b"}, "RciAddChild"),
+    "add_host": ({"group": "a"}, "RciAddHost"),
+    "block": ({"block": []}, "RciBlock"),
+    "create_group": ({"group": "a"}, "RciCreateGroup"),
+    "debug": ({"msg": "a"}, "RciDebug"),
+    "fail": ({}, "RciFail"),
+    "rename_host": ({"name": "a"}, "RciRenameHost"),
+    "set_fact": ({"name": "a", "value": 1}, "RciSetVarOrFact"),
+    "set_var": ({"name": "a", "value": 1}, "RciSetVarOrFact"),
+    "stop": ({}, "RciStop"),
+}
+"""The fields of a minimal record for each action, and the action's class."""
+
+
+def _minimal(action):
+    """Build a minimal valid record for an action."""
+    record = {"action": action}
+    record.update(_MINIMAL[action][0])
+    return record
+
+
+def test_minimal_records():
+    """There is a minimal record for each action."""
+    assert set(_MINIMAL) == set(reconstructed.INSTR_OWN_FIELDS)
+
+
+@pytest.mark.parametrize("action", sorted(_MINIMAL))
+def test_common_fields(action):
+    """Every action accepts the common fields."""
+    record = _minimal(action)
+    record.update(
+        {"loop": [1], "loop_var": "v", "run_once": True, "vars": {}, "when": "x"}
     )
-
-
-@pytest.mark.parametrize(
-    "record, cls",
-    [
-        ({"action": "add_child", "group": "a", "child": "b"}, "RciAddChild"),
-        ({"action": "add_host", "group": "a"}, "RciAddHost"),
-        ({"action": "block", "block": []}, "RciBlock"),
-        ({"action": "create_group", "group": "a"}, "RciCreateGroup"),
-        ({"action": "debug", "msg": "a"}, "RciDebug"),
-        ({"action": "fail"}, "RciFail"),
-        ({"action": "rename_host", "name": "a"}, "RciRenameHost"),
-        ({"action": "set_fact", "name": "a", "value": 1}, "RciSetVarOrFact"),
-        ({"action": "set_var", "name": "a", "value": 1}, "RciSetVarOrFact"),
-        ({"action": "stop"}, "RciStop"),
-    ],
-)
-def test_classes(record, cls):
-    """Each action builds an instance of its class, which parses the record."""
+    assert set(record) == set(reconstructed.INSTR_COMMON_FIELDS) | set(
+        _MINIMAL[action][0]
+    )
+    #
     instr = _parse(record)
     #
-    assert type(instr) is getattr(reconstructed, cls)
-    assert instr._action == record["action"]
+    assert instr._loop_var == "v"
+
+
+@pytest.mark.parametrize("action", sorted(_MINIMAL))
+def test_other_actions_fields(action):
+    """Every action rejects the fields that only other actions have."""
+    fields = set()
+    for own in reconstructed.INSTR_OWN_FIELDS.values():
+        fields.update(own)
+    fields.difference_update(reconstructed.INSTR_OWN_FIELDS[action])
+    assert fields
+    #
+    for field in sorted(fields):
+        record = _minimal(action)
+        record[field] = "x"
+        with pytest.raises(AnsibleParserError, match="unsupported fields: " + field):
+            _parse(record)
+
+
+@pytest.mark.parametrize("action", sorted(_MINIMAL))
+def test_classes(action):
+    """Each action builds an instance of its class, which parses the record."""
+    instr = _parse(_minimal(action))
+    #
+    assert type(instr) is getattr(reconstructed, _MINIMAL[action][1])
+    assert instr._action == action
     assert instr._save == ()
 
 

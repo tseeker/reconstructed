@@ -781,7 +781,7 @@ class TestEvaluateConditionTemplar:
         instr._condition = "value == 1"
         variables = reconstructed.VariableStorage({"value": 1})
         #
-        with pytest.raises(TypeError):
+        with pytest.raises(AnsibleRuntimeError, match=r"\('\{\{value == 1\}\}'\)$"):
             instr.evaluate_condition("host", variables)
 
 
@@ -1187,7 +1187,6 @@ class TestScript:
         #
         assert self._facts(inventory) == {"rescued": True}
 
-    @known_bug("when-non-boolean")
     @pytest.mark.parametrize("condition", ["2", "[1]"])
     def test_condition_not_a_boolean(self, inventory, condition):
         """A condition that doesn't render a boolean causes an error that a \
@@ -1203,6 +1202,17 @@ class TestScript:
         run_script(inventory, script, "h1")
         #
         assert self._facts(inventory) == {"rescued": True}
+
+    def test_condition_not_a_boolean_message(self, inventory):
+        """The error caused by a condition that doesn't render a boolean names \
+                the condition and the value."""
+        script = [self._fact("f", when="[1]")]
+        message = (
+            r"^set_fact: condition '\[1\]' did not evaluate to a boolean \(\[1\]\)$"
+        )
+        #
+        with pytest.raises(AnsibleRuntimeError, match=message):
+            run_script(inventory, script, "h1")
 
     def test_run_once(self, inventory):
         """An instruction with ``run_once`` only runs for the first host, with \

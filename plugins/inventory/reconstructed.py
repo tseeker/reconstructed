@@ -701,8 +701,12 @@ class RcInstruction(abc.ABC):
 
         Returns:
             ``True`` if there is no conditional clause for this instruction, or
-            if there is one and it evaluated to a truthy value; ``False``
-            otherwise.
+            if there is one and Ansible's ``boolean()`` considers its value
+            true; ``False`` otherwise.
+
+        Raises:
+            AnsibleRuntimeError: when the condition evaluates to a value that \
+                ``boolean()`` rejects
         """
         if self._condition is None:
             return True
@@ -713,7 +717,14 @@ class RcInstruction(abc.ABC):
             # The wrapper is a new string, which the templar would not render
             # unless it inherits the trust of the condition it was built from.
             template = trust_as_template(template)
-        return boolean(t.template(template))
+        value = t.template(template)
+        try:
+            return boolean(value)
+        except TypeError:
+            raise AnsibleRuntimeError(
+                "%s: condition '%s' did not evaluate to a boolean (%r)"
+                % (self._action, self._condition, value)
+            ) from None
 
     def compute_locals(self, variables):
         """Compute local variables.

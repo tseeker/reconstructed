@@ -282,7 +282,6 @@ class TestStrictness:
         assert _facts(inventory, "h1") == {"done": True}
         assert _facts(inventory, "h3") == {}
 
-    @known_bug("when-non-boolean")
     def test_host_other_errors(self, plugin, inventory, tmp_path):
         """With ``strictness: host``, an error in a condition skips the host."""
         script = [
@@ -292,6 +291,9 @@ class TestStrictness:
         #
         _parse(plugin, inventory, tmp_path, script, strictness="host")
         #
+        [warning] = _warnings(plugin)
+        assert warning.startswith("reconstructed - error on host h2: stop: condition")
+        assert "did not evaluate to a boolean" in warning
         assert _facts(inventory, "h1") == {"done": True}
         assert _facts(inventory, "h3") == {"done": True}
 

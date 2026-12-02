@@ -118,7 +118,6 @@ KNOWN_BUGS = {
     "rename-custom-address": 21,
     "skipped-host-rollback": 22,
     "group-names-stale": 23,
-    "rename-range-syntax": 25,
     "run-once-false-condition": 26,
     "rename-implicit-localhost": 28,
     "doc-rename-host-name-field": 29,

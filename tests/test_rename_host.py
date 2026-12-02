@@ -41,7 +41,7 @@ class TestParse:
         with pytest.raises(AnsibleParserError, match="'name' must be a string"):
             _parse(inventory, name=name)
 
-    @pytest.mark.parametrize("name", ["a b", "", "-x", "a/b", "a..b"])
+    @pytest.mark.parametrize("name", ["a b", "", "-x", "a/b", "a..b", "web\n"])
     def test_invalid_name(self, inventory, name):
         """A name that cannot be a template must be a valid host name."""
         with pytest.raises(AnsibleParserError, match="not a valid host name"):
@@ -49,7 +49,13 @@ class TestParse:
 
     @pytest.mark.parametrize(
         "name, is_template",
-        [("web", False), ("web.example.org", False), ("{{ x }}.example", True)],
+        [
+            ("web", False),
+            ("web.example.org", False),
+            ("web-1_a.example", False),
+            ("10", False),
+            ("{{ x }}.example", True),
+        ],
     )
     def test_name(self, inventory, name, is_template):
         """Valid names and templates are stored, with a flag telling them \
@@ -59,11 +65,13 @@ class TestParse:
         assert instr._name == name
         assert instr._name_may_be_template is is_template
 
-    @known_bug("rename-range-syntax")
-    def test_range_syntax(self, inventory):
+    @pytest.mark.parametrize(
+        "name", ["web[1:3]", "web[a:c]", "web[01:10:2]", "[1:3].example"]
+    )
+    def test_range_syntax(self, inventory, name):
         """A name that uses range syntax is not a valid host name."""
         with pytest.raises(AnsibleParserError, match="not a valid host name"):
-            _parse(inventory, name="web[1:3]")
+            _parse(inventory, name=name)
 
 
 class TestRepresentation:
@@ -104,18 +112,19 @@ class TestExecute:
         #
         assert context.new_name == "web.example"
 
-    def test_templated_invalid(self, inventory):
+    @pytest.mark.parametrize("name", ["a b", "web\n"])
+    def test_templated_invalid(self, inventory, name):
         """A template must render a valid host name."""
-        script = [{"action": "rename_host", "name": "{{ 'a b' }}"}]
+        script = [{"action": "rename_host", "name": "{{ n }}"}]
         #
         with pytest.raises(AnsibleRuntimeError, match="not a valid host name"):
-            run_script(inventory, script, "h1")
+            run_script(inventory, script, "h1", {"n": name})
 
-    @known_bug("rename-range-syntax")
-    def test_templated_range_syntax(self, inventory):
+    @pytest.mark.parametrize("name", ["web[1:3]", "web[a:c:2]"])
+    def test_templated_range_syntax(self, inventory, name):
         """A template that renders a name that uses range syntax causes an \
                 error."""
-        script = [{"action": "rename_host", "name": "{{ 'web[1:3]' }}"}]
+        script = [{"action": "rename_host", "name": "{{ '%s' }}" % (name,)}]
         #
         with pytest.raises(AnsibleRuntimeError, match="not a valid host name"):
             run_script(inventory, script, "h1")

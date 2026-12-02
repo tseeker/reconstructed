@@ -147,6 +147,22 @@ def isidentifier(ident):
     )
 
 
+def is_host_name(name):
+    """Check that a string is a valid name for a single host.
+
+    ansible-core's ``hostname`` pattern also accepts range syntax such as
+    ``web[1:3]``, and only ranges can contain a ``[``. Its final ``$`` also
+    matches before a trailing newline, hence ``fullmatch``.
+
+    Args:
+        name: the string to check
+
+    Returns:
+        ``True`` if the string is a valid host name, ``False`` otherwise
+    """
+    return bool(addresses.patterns["hostname"].fullmatch(name)) and "[" not in name
+
+
 INSTR_COMMON_FIELDS = ("action", "loop", "loop_var", "run_once", "vars", "when")
 """Fields that may be present on all instructions."""
 
@@ -1070,7 +1086,7 @@ class RciRenameHost(RcInstruction):
         if not isinstance(name, str):
             raise AnsibleParserError("%s: 'name' must be a string" % (self._action,))
         nmbt = self._templar.is_possibly_template(name)
-        if not (nmbt or addresses.patterns["hostname"].match(name)):
+        if not (nmbt or is_host_name(name)):
             raise AnsibleParserError(
                 "%s: '%s' is not a valid host name" % (self._action, name)
             )
@@ -1083,7 +1099,7 @@ class RciRenameHost(RcInstruction):
         if self._name_may_be_template:
             self._templar.available_variables = context.variables.cache
             name = self._templar.template(self._name)
-            if not addresses.patterns["hostname"].match(name):
+            if not is_host_name(name):
                 raise AnsibleRuntimeError(
                     "%s: '%s' is not a valid host name" % (self._action, name)
                 )

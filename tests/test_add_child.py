@@ -75,7 +75,6 @@ class TestParse:
         with pytest.raises(AnsibleParserError, match="invalid group name"):
             _parse(inventory, **fields)
 
-    @known_bug("empty-group-name")
     @pytest.mark.parametrize("field", ["group", "child"])
     @pytest.mark.parametrize("value", ["", "   "], ids=["empty", "spaces"])
     def test_empty_name(self, inventory, field, value):
@@ -171,7 +170,7 @@ class TestExecute:
         record = {"action": "add_child", "group": "parent", "child": "child"}
         record[field] = "{{ '' }}"
         #
-        with pytest.raises(AnsibleRuntimeError):
+        with pytest.raises(AnsibleRuntimeError, match="not a valid group name"):
             run_script(inventory, [record], "h1")
 
     def test_child_is_a_host(self, inventory):

@@ -571,7 +571,7 @@ class RcInstruction(abc.ABC):
         This helper method may be used by implementations to extract either a
         group name or a template from a field. If the string cannot possibly be
         a Jinja template, it will be stripped of extra spaces then checked for
-        invalid characters.
+        emptiness and invalid characters.
 
         Args:
             record: the dictionnary that contains the instruction
@@ -591,7 +591,7 @@ class RcInstruction(abc.ABC):
         may_be_template = self._templar.is_possibly_template(group)
         if not may_be_template:
             group = group.strip()
-            if C.INVALID_VARIABLE_NAMES.findall(group):
+            if not group or C.INVALID_VARIABLE_NAMES.findall(group):
                 raise AnsibleParserError(
                     "%s: invalid group name '%s' in field '%s'"
                     % (self._action, group, name)
@@ -754,7 +754,7 @@ class RcInstruction(abc.ABC):
                     "%s: '%s' did not coalesce into a string" % (self._action, name)
                 )
             real_name = real_name.strip()
-            if C.INVALID_VARIABLE_NAMES.findall(real_name):
+            if not real_name or C.INVALID_VARIABLE_NAMES.findall(real_name):
                 raise AnsibleRuntimeError(
                     "%s: '%s' is not a valid group name" % (self._action, real_name)
                 )

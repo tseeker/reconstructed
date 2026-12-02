@@ -52,7 +52,6 @@ class TestParse:
         with pytest.raises(AnsibleParserError, match="invalid group name"):
             _parse(inventory, group=value)
 
-    @known_bug("empty-group-name")
     @pytest.mark.parametrize("value", ["", "   "], ids=["empty", "spaces"])
     def test_empty_name(self, inventory, value):
         """An empty name is an invalid group name."""
@@ -132,7 +131,7 @@ class TestExecute:
         """A template that renders an empty name causes an error."""
         script = [{"action": "add_host", "group": template}]
         #
-        with pytest.raises(AnsibleRuntimeError):
+        with pytest.raises(AnsibleRuntimeError, match="not a valid group name"):
             run_script(inventory, script, "h1")
 
     def test_group_named_like_host(self, inventory):

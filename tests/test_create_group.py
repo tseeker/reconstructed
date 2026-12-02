@@ -104,7 +104,6 @@ class TestParse:
         with pytest.raises(AnsibleParserError, match="add_host must be a boolean"):
             _parse(inventory, group="g", add_host=value)
 
-    @known_bug("empty-group-name")
     @pytest.mark.parametrize("field", ["group", "parent"])
     @pytest.mark.parametrize("value", ["", "   "], ids=["empty", "spaces"])
     def test_empty_name(self, inventory, field, value):
@@ -189,7 +188,6 @@ class TestExecute:
         with pytest.raises(AnsibleRuntimeError, match="did not coalesce"):
             run_script(inventory, script, "h1")
 
-    @known_bug("empty-group-name")
     @pytest.mark.parametrize("template", ["{{ '' }}", "{{ '  ' }}"])
     def test_templated_empty_name(self, inventory, template):
         """A template that renders an empty name causes the same error as \
@@ -203,7 +201,7 @@ class TestExecute:
         """A template that renders an empty parent name causes an error."""
         script = [{"action": "create_group", "group": "g", "parent": "{{ '' }}"}]
         #
-        with pytest.raises(AnsibleRuntimeError):
+        with pytest.raises(AnsibleRuntimeError, match="not a valid group name"):
             run_script(inventory, script, "h1")
 
     @pytest.mark.parametrize("value", [True, False])

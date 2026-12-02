@@ -104,7 +104,6 @@ ISSUES_URL = "https://git.nocternity.net/projects/reconstructed/issues/"
 """Base URL of the repository's issues."""
 
 KNOWN_BUGS = {
-    "null-value-assert": 8,
     "when-non-boolean": 9,
     "host-group-name-clash": 10,
     "group-self-child": 11,

@@ -1110,6 +1110,18 @@ class TestScript:
         #
         assert self._facts(inventory) == {"x": "123"}
 
+    def test_vars_null(self, inventory):
+        """A null variable is defined as ``None``, hiding a host variable of \
+                the same name until the instruction ends."""
+        script = [
+            self._fact("inner", "{{ x }}", vars={"x": None}, when="x is none"),
+            self._fact("after", "{{ x }}"),
+        ]
+        #
+        run_script(inventory, script, "h1", {"x": "host"})
+        #
+        assert self._facts(inventory) == {"inner": None, "after": "host"}
+
     def test_vars_per_item(self, inventory):
         """Variables are computed for each item of a loop, before the \
                 condition is checked."""

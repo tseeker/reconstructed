@@ -4,7 +4,7 @@ from unittest import mock
 from ansible.errors import AnsibleParserError, AnsibleRuntimeError
 from ansible.inventory.data import InventoryData
 
-from . import known_bug, parse_script, reconstructed, run_script
+from . import parse_script, reconstructed, run_script
 
 
 @pytest.fixture
@@ -208,7 +208,6 @@ class TestExecute:
         #
         assert _facts(inventory) == {"x": "fact", "inside": "local", "after": "fact"}
 
-    @known_bug("null-value-assert")
     def test_null_value(self, action, inventory):
         """A null value sets the variable to ``None``."""
         script = [{"action": action, "name": "x", "value": None}]
@@ -216,7 +215,7 @@ class TestExecute:
         context = run_script(inventory, script, "h1")
         #
         assert context.variables.cache["x"] is None
-        assert ("x" in _facts(inventory)) is (action == "set_fact")
+        assert _facts(inventory) == ({"x": None} if action == "set_fact" else {})
 
     def test_trace(self, action, inventory):
         """The name and value are traced once rendered."""

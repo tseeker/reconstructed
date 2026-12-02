@@ -971,11 +971,9 @@ class RciSetVarOrFact(RcInstruction):
         self._var_value = record["value"]
 
     def execute_action(self, host_name, context):
-        assert not (
-            self._var_name is None
-            or self._name_may_be_template is None
-            or self._var_value is None
-        )
+        # The value may legitimately be None; the name fields tell whether
+        # the instruction has been parsed.
+        assert not (self._var_name is None or self._name_may_be_template is None)
         self._templar.available_variables = context.variables.cache
         if self._name_may_be_template:
             name = self._templar.template(self._var_name)

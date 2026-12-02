@@ -129,13 +129,13 @@ class TestExecute:
         with pytest.raises(AnsibleRuntimeError, match="not a valid host name"):
             run_script(inventory, script, "h1")
 
-    @known_bug("rename-non-string")
-    def test_templated_non_string(self, inventory):
+    @pytest.mark.parametrize("value", [[1], 12])
+    def test_templated_non_string(self, inventory, value):
         """A template that does not render a string causes an Ansible error."""
-        script = [{"action": "rename_host", "name": "{{ [1] }}"}]
+        script = [{"action": "rename_host", "name": "{{ n }}"}]
         #
-        with pytest.raises(AnsibleRuntimeError):
-            run_script(inventory, script, "h1")
+        with pytest.raises(AnsibleRuntimeError, match="did not coalesce"):
+            run_script(inventory, script, "h1", {"n": value})
 
     def test_second_rename(self, inventory):
         """A host can only be renamed once."""

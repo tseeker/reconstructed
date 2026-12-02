@@ -1099,6 +1099,11 @@ class RciRenameHost(RcInstruction):
         if self._name_may_be_template:
             self._templar.available_variables = context.variables.cache
             name = self._templar.template(self._name)
+            if not isinstance(name, str):
+                raise AnsibleRuntimeError(
+                    "%s: '%s' did not coalesce into a string"
+                    % (self._action, self._name)
+                )
             if not is_host_name(name):
                 raise AnsibleRuntimeError(
                     "%s: '%s' is not a valid host name" % (self._action, name)

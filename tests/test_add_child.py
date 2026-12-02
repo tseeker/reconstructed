@@ -4,7 +4,7 @@ from unittest import mock
 from ansible.errors import AnsibleParserError, AnsibleRuntimeError
 from ansible.inventory.data import InventoryData
 
-from . import known_bug, parse_script, reconstructed, run_script
+from . import parse_script, reconstructed, run_script
 
 
 @pytest.fixture
@@ -203,8 +203,21 @@ class TestExecute:
         assert rescued is True
         assert _child_names(inventory, "child") == []
 
-    @known_bug("group-self-child")
-    def test_self(self, inventory):
+    @pytest.mark.parametrize("child", ["parent", "{{ ' parent ' }}"])
+    def test_self(self, inventory, child):
+        """A group cannot become its own child, including when a template \
+                renders its name."""
+        script = [{"action": "add_child", "group": "parent", "child": child}]
+        #
+        with pytest.raises(
+            AnsibleRuntimeError,
+            match="^add_child: group 'parent' cannot be its own child$",
+        ):
+            run_script(inventory, script, "h1")
+        #
+        assert _child_names(inventory, "parent") == []
+
+    def test_self_rescued(self, inventory):
         """A group that would become its own child causes an error that a \
                 ``rescue`` section can handle."""
         rescued = _rescued(

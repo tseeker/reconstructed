@@ -105,7 +105,6 @@ ISSUES_URL = "https://git.nocternity.net/projects/reconstructed/issues/"
 
 KNOWN_BUGS = {
     "host-group-name-clash": 10,
-    "group-self-child": 11,
     "block-locals-ignored": 12,
     "block-scope-leak": 13,
     "always-stop-ignored": 14,

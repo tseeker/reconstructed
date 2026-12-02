@@ -269,8 +269,21 @@ class TestExecute:
         #
         assert inventory.get_host("h1").vars["rescued"] is True
 
-    @known_bug("group-self-child")
-    def test_parent_is_self(self, inventory):
+    @pytest.mark.parametrize("parent", ["existing", "{{ ' existing ' }}"])
+    def test_parent_is_self(self, inventory, parent):
+        """A group cannot be its own parent, including when a template renders \
+                its name."""
+        script = [{"action": "create_group", "group": "existing", "parent": parent}]
+        #
+        with pytest.raises(
+            AnsibleRuntimeError,
+            match="^create_group: group 'existing' cannot be its own parent$",
+        ):
+            run_script(inventory, script, "h1")
+        #
+        assert _child_names(inventory, "existing") == []
+
+    def test_parent_is_self_rescued(self, inventory):
         """A group that is its own parent causes an error that a ``rescue`` \
                 section can handle."""
         script = [

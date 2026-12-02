@@ -858,6 +858,10 @@ class RciCreateGroup(RcInstruction):
         name = self.get_templated_group(
             context.variables, self._group_mbt, self._group_name
         )
+        if self._parent_name is not None and parent == name:
+            raise AnsibleRuntimeError(
+                "%s: group '%s' cannot be its own parent" % (self._action, name)
+            )
         effects = ["exists" if name in self._inventory.groups else "created"]
         self._inventory.add_group(name)
         if self._parent_name is not None:
@@ -933,6 +937,10 @@ class RciAddChild(RcInstruction):
         child = self.get_templated_group(
             context.variables, self._child_mbt, self._child_name, must_exist=True
         )
+        if child == group:
+            raise AnsibleRuntimeError(
+                "%s: group '%s' cannot be its own child" % (self._action, group)
+            )
         self._inventory.add_child(group, child)
         context.trace("group %s added to group %s", child, group)
         return True

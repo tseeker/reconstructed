@@ -106,7 +106,7 @@ The following fields are supported.
   * `parent` may contain the name of an additional group to which the new
     group will be added as a child. The group in question must exist. This
     field is optional and may contain a Jinja template.
-  * If the `add_host` field is present, it may contain a boolean which will
+  * If the `add_host` field is present, it must contain a boolean which will
     determine whether the current inventory host must be added to the group.
 
 #### debug

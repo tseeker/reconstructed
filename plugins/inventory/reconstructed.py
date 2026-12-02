@@ -71,8 +71,8 @@ DOCUMENTATION = """
           Jinja template that evaluates to a valid name. In addition, a
           C(parent) field containting the name of a single, existing parent
           group (or a Jinja template generating the name) may be provided.
-          Finally, the C(add_host) field may be set to a truthy value if the
-          current host must be added to the new group.
+          Finally, the C(add_host) field may be set to a boolean, C(true) if
+          the current host must be added to the new group.
         - C(add_child) adds a child group to another group. The name of the
           group being added must be provided in the C(child) entry, while
           the name of the parent must be provided in the C(group) entry. Both
@@ -810,6 +810,8 @@ class RciCreateGroup(RcInstruction):
         assert self._parent_mbt is None and self._parent_name is None
         assert self._add_host is None
         self._add_host = record.get("add_host", False)
+        if not isinstance(self._add_host, bool):
+            raise AnsibleParserError("%s: add_host must be a boolean" % (self._action,))
         self._group_mbt, self._group_name = self.parse_group_name(record, "group")
         if "parent" in record:
             self._parent_mbt, self._parent_name = self.parse_group_name(

@@ -111,7 +111,6 @@ KNOWN_BUGS = {
     "block-locals-ignored": 12,
     "block-scope-leak": 13,
     "always-stop-ignored": 14,
-    "create-group-add-host-unchecked": 15,
     "rename-non-string": 17,
     "rename-chain": 18,
     "rename-duplicate-target": 19,

@@ -8,7 +8,7 @@ import sys
 import pytest
 import yaml
 
-from . import ANSIBLE_VERSION, known_bug
+from . import ANSIBLE_VERSION
 
 REPO_ROOT = os.path.realpath(os.path.join(os.path.dirname(__file__), ".."))
 """The root of the repository, which is also the root of the collection."""
@@ -167,16 +167,9 @@ def test_script(script_run):
     )
 
 
-@known_bug("deprecated-core-imports")
 @pytest.mark.parametrize("run", ["example_run", "script_run"])
 def test_no_deprecation(request, run):
-    """Loading the plugin causes no deprecation warning.
-
-    The deprecations only exist from ansible-core 2.22 on: the test is skipped
-    on older versions, where it would pass whether the bug is fixed or not.
-    """
-    if ANSIBLE_VERSION < (2, 22):
-        pytest.skip("ansible-core < 2.22 deprecates none of the plugin's imports")
+    """Loading the plugin causes no deprecation warning."""
     result = request.getfixturevalue(run)
     #
     assert "DEPRECATION" not in result.stderr

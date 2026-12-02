@@ -123,7 +123,6 @@ KNOWN_BUGS = {
     "empty-group-name": 24,
     "rename-range-syntax": 25,
     "run-once-false-condition": 26,
-    "deprecated-core-imports": 27,
     "rename-implicit-localhost": 28,
     "doc-rename-host-name-field": 29,
     "doc-strictness": 30,

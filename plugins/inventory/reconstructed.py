@@ -1,17 +1,17 @@
 import abc
 import contextlib
 import copy
+import keyword
 import os
 from fnmatch import fnmatchcase
 
 from ansible import constants as C
 from ansible.errors import AnsibleParserError, AnsibleRuntimeError, AnsibleError
 from ansible.inventory.helpers import get_group_vars
-from ansible.module_utils.six import string_types
 from ansible.module_utils.parsing.convert_bool import boolean
 from ansible.parsing.utils import addresses
 from ansible.plugins.inventory import BaseInventoryPlugin
-from ansible.utils.vars import isidentifier, combine_vars
+from ansible.utils.vars import combine_vars
 
 try:
     from ansible.template import is_trusted_as_template, trust_as_template
@@ -124,6 +124,28 @@ DOCUMENTATION = """
         env:
           - name: RECONSTRUCTED_TRACE_HOSTS
 """
+
+
+def isidentifier(ident):
+    """Check that a value is a valid variable name.
+
+    This is ansible-core's ``ansible.utils.vars.isidentifier``, which is
+    deprecated from 2.23 on: an ASCII string that is a Python identifier and
+    not a keyword (which includes ``True``, ``False`` and ``None``).
+
+    Args:
+        ident: the value to check
+
+    Returns:
+        ``True`` if the value is a valid variable name, ``False`` otherwise
+    """
+    return (
+        isinstance(ident, str)
+        and ident.isascii()
+        and ident.isidentifier()
+        and not keyword.iskeyword(ident)
+    )
+
 
 INSTR_COMMON_FIELDS = ("action", "loop", "loop_var", "run_once", "vars", "when")
 """Fields that may be present on all instructions."""
@@ -446,7 +468,7 @@ class RcInstruction(abc.ABC):
         """
         if "when" not in record:
             return
-        if not isinstance(record["when"], string_types):
+        if not isinstance(record["when"], str):
             raise AnsibleParserError(
                 "%s: 'when' clause is not a string" % (self._action,)
             )
@@ -473,12 +495,12 @@ class RcInstruction(abc.ABC):
                 )
             return
         loop = record["loop"]
-        if not isinstance(loop, string_types + (list,)):
+        if not isinstance(loop, (str, list)):
             raise AnsibleParserError(
                 "%s: 'loop' clause is neither a string nor a list" % (self._action,)
             )
         loop_var = record.get("loop_var", RcInstruction.DEFAULT_LOOP_VAR)
-        if not isinstance(loop_var, string_types):
+        if not isinstance(loop_var, str):
             raise AnsibleParserError(
                 "%s: 'loop_var' clause is not a string" % (self._action,)
             )
@@ -513,7 +535,7 @@ class RcInstruction(abc.ABC):
                 "%s: 'vars' should be a dictionnary" % (self._action,)
             )
         for k, v in record["vars"].items():
-            if not isinstance(k, string_types):
+            if not isinstance(k, str):
                 raise AnsibleParserError(
                     "%s: vars identifiers must be strings" % (self._action,)
                 )
@@ -561,7 +583,7 @@ class RcInstruction(abc.ABC):
         if name not in record:
             raise AnsibleParserError("%s: missing '%s' field" % (self._action, name))
         group = record[name]
-        if not isinstance(group, string_types):
+        if not isinstance(group, str):
             raise AnsibleParserError(
                 "%s: '%s' field must be a string" % (self._action, name)
             )
@@ -726,7 +748,7 @@ class RcInstruction(abc.ABC):
         if may_be_template:
             self._templar.available_variables = variables.cache
             real_name = self._templar.template(name)
-            if not isinstance(real_name, string_types):
+            if not isinstance(real_name, str):
                 raise AnsibleRuntimeError(
                     "%s: '%s' did not coalesce into a string" % (self._action, name)
                 )
@@ -916,7 +938,7 @@ class RciSetVarOrFact(RcInstruction):
         if "name" not in record:
             raise AnsibleParserError("%s: missing 'name' field" % (self._action,))
         name = record["name"]
-        if not isinstance(name, string_types):
+        if not isinstance(name, str):
             raise AnsibleParserError("%s: 'name' must be a string" % (self._action,))
         if "value" not in record:
             raise AnsibleParserError("%s: missing 'value' field" % (self._action,))
@@ -938,7 +960,7 @@ class RciSetVarOrFact(RcInstruction):
         self._templar.available_variables = context.variables.cache
         if self._name_may_be_template:
             name = self._templar.template(self._var_name)
-            if not isinstance(name, string_types):
+            if not isinstance(name, str):
                 raise AnsibleRuntimeError(
                     "%s: '%s' did not coalesce into a string"
                     % (self._action, self._var_name)
@@ -1042,7 +1064,7 @@ class RciRenameHost(RcInstruction):
         if "name" not in record:
             raise AnsibleParserError("%s: missing 'name' field" % (self._action,))
         name = record["name"]
-        if not isinstance(name, string_types):
+        if not isinstance(name, str):
             raise AnsibleParserError("%s: 'name' must be a string" % (self._action,))
         nmbt = self._templar.is_possibly_template(name)
         if not (nmbt or addresses.patterns["hostname"].match(name)):

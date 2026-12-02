@@ -868,7 +868,7 @@ class RciCreateGroup(RcInstruction):
             self._inventory.add_child(parent, name)
             effects.append("child of " + parent)
         if self._add_host:
-            self._inventory.add_child(name, host_name)
+            self._inventory.add_host(host_name, group=name)
             effects.append("host added")
         context.trace("group %s: %s", name, ", ".join(effects))
         return True
@@ -897,7 +897,7 @@ class RciAddHost(RcInstruction):
         name = self.get_templated_group(
             context.variables, self._may_be_template, self._group, must_exist=True
         )
-        self._inventory.add_child(name, host_name)
+        self._inventory.add_host(host_name, group=name)
         context.trace("host added to group %s", name)
         return True
 
@@ -1464,4 +1464,4 @@ class InventoryModule(BaseInventoryPlugin):
             new_host.address = new_name
         new_host.vars = host.vars
         for group in group_names:
-            self.inventory.add_child(group, new_name)
+            self.inventory.add_host(new_name, group=group)

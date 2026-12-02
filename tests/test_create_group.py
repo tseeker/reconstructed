@@ -4,7 +4,7 @@ from unittest import mock
 from ansible.errors import AnsibleParserError, AnsibleRuntimeError
 from ansible.inventory.data import InventoryData
 
-from . import known_bug, parse_script, reconstructed, run_script
+from . import parse_script, reconstructed, run_script
 
 
 @pytest.fixture
@@ -304,7 +304,6 @@ class TestExecute:
         #
         assert inventory.get_host("h1").vars["rescued"] is True
 
-    @known_bug("host-group-name-clash")
     def test_add_host_named_like_group(self, inventory):
         """The host is added to the group even if a group has the same name \
                 as the host."""

@@ -4,7 +4,7 @@ from unittest import mock
 from ansible.errors import AnsibleParserError, AnsibleRuntimeError
 from ansible.inventory.data import InventoryData
 
-from . import known_bug, parse_script, reconstructed, run_script
+from . import parse_script, reconstructed, run_script
 
 
 @pytest.fixture
@@ -152,7 +152,6 @@ class TestExecute:
         with pytest.raises(AnsibleRuntimeError, match=error):
             run_script(inventory, script, "h1")
 
-    @known_bug("host-group-name-clash")
     def test_host_named_like_group(self, inventory):
         """The host is added to the group even if a group has the same name \
                 as the host."""
@@ -163,6 +162,14 @@ class TestExecute:
         #
         assert _host_names(inventory, "g") == ["web"]
         assert inventory.groups["g"].child_groups == []
+
+    def test_groups_dict_reset(self, inventory):
+        """The inventory's ``groups`` dictionary lists the added host."""
+        inventory.get_groups_dict()
+        #
+        run_script(inventory, [{"action": "add_host", "group": "g"}], "h1")
+        #
+        assert inventory.get_groups_dict()["g"] == ["h1"]
 
     def test_trace(self, inventory):
         """The group the host was added to is traced."""

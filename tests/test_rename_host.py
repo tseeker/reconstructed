@@ -259,7 +259,6 @@ class TestRenameHost:
         #
         assert inventory.get_host("web").address == "192.0.2.1"
 
-    @known_bug("host-group-name-clash")
     def test_name_of_a_group(self, plugin, inventory):
         """A host renamed to the name of a group is added back to its groups, \
                 instead of the group of the same name."""

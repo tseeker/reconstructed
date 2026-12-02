@@ -112,7 +112,6 @@ KNOWN_BUGS = {
     "block-scope-leak": 13,
     "always-stop-ignored": 14,
     "create-group-add-host-unchecked": 15,
-    "malformed-instruction-errors": 16,
     "rename-non-string": 17,
     "rename-chain": 18,
     "rename-duplicate-target": 19,

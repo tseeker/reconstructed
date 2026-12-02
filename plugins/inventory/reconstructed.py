@@ -438,7 +438,8 @@ class RcInstruction(abc.ABC):
         extra_fields = set(record.keys()).difference(INSTR_FIELDS[self._action])
         if extra_fields:
             raise AnsibleParserError(
-                "%s: unsupported fields: %s" % (self._action, ", ".join(extra_fields))
+                "%s: unsupported fields: %s"
+                % (self._action, ", ".join(map(str, extra_fields)))
             )
         # Extract the loop, condition and local variable clauses
         self.parse_condition(record)
@@ -1231,7 +1232,28 @@ INSTRUCTIONS = {
 
 
 def parse_instruction(inventory, templar, display, record):
+    """Check that a record is an instruction with a known action, then parse it.
+
+    Args:
+        inventory: the inventory the instruction acts upon
+        templar: the templar used to evaluate the instruction's templates
+        display: the object used to display messages
+        record: the record of the instruction
+
+    Returns:
+        the parsed instruction
+
+    Raises:
+        AnsibleParserError: when the record isn't a dictionary with a known \
+                ``action``, or when the instruction itself is invalid
+    """
+    if not isinstance(record, dict):
+        raise AnsibleParserError("Instruction must be a dictionary: %r" % (record,))
+    if "action" not in record:
+        raise AnsibleParserError("Instruction has no 'action' field: %r" % (record,))
     action = record["action"]
+    if not isinstance(action, str):
+        raise AnsibleParserError("'action' field must be a string: %r" % (action,))
     if action not in INSTRUCTIONS:
         raise AnsibleParserError("Unknown action '%s'" % (action,))
     instruction = INSTRUCTIONS[action](inventory, templar, display)
@@ -1253,6 +1275,9 @@ class InventoryModule(BaseInventoryPlugin):
         source = os.path.basename(path)
         # Read the program
         instr_src = self.get_option("instructions")
+        if instr_src is None:
+            # ansible-core 2.13 lets a null value through for a required option
+            raise AnsibleParserError("The 'instructions' option has no value")
         instructions = []
         for record in instr_src:
             instructions.append(

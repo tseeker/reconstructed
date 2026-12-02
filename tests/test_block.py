@@ -90,11 +90,18 @@ class TestParse:
         with pytest.raises(AnsibleParserError, match="Unknown action 'nope'"):
             parse_script(inventory, [record])
 
-    @known_bug("malformed-instruction-errors")
-    @pytest.mark.parametrize("bad", [{"msg": "x"}, "stop", ["stop"]])
-    def test_malformed_instruction(self, inventory, bad):
+    @pytest.mark.parametrize(
+        "bad, message",
+        [
+            ({"msg": "x"}, "Instruction has no 'action' field"),
+            ("stop", "Instruction must be a dictionary"),
+            (["stop"], "Instruction must be a dictionary"),
+            ({"action": ["stop"]}, "'action' field must be a string"),
+        ],
+    )
+    def test_malformed_instruction(self, inventory, bad, message):
         """An instruction that isn't a table with an action is a parse error."""
-        with pytest.raises(AnsibleParserError):
+        with pytest.raises(AnsibleParserError, match=message):
             parse_script(inventory, [{"action": "block", "block": [bad]}])
 
     def test_locals_accepted(self, inventory):

@@ -112,10 +112,13 @@ def test_unknown_action():
         _parse({"action": "nope"})
 
 
-def test_unsupported_field():
-    """A field that the action does not support is a parse error."""
-    with pytest.raises(AnsibleParserError, match="add_host: unsupported fields: x"):
-        _parse({"action": "add_host", "group": "a", "x": 1})
+@pytest.mark.parametrize("field", ["x", 1])
+def test_unsupported_field(field):
+    """A field that the action does not support is a parse error, whatever \
+            the type of its name."""
+    message = "add_host: unsupported fields: %s" % (field,)
+    with pytest.raises(AnsibleParserError, match=message):
+        _parse({"action": "add_host", "group": "a", field: 1})
 
 
 def test_flow_control():
@@ -139,11 +142,18 @@ def test_flow_control():
     assert instr._save == ("a", "v")
 
 
-@known_bug("malformed-instruction-errors")
-@pytest.mark.parametrize("record", [{"msg": "x"}, "stop", ["stop"], {"action": ["x"]}])
-def test_malformed_instruction(record):
+@pytest.mark.parametrize(
+    "record, message",
+    [
+        ({"msg": "x"}, "Instruction has no 'action' field"),
+        ("stop", "Instruction must be a dictionary"),
+        (["stop"], "Instruction must be a dictionary"),
+        ({"action": ["x"]}, "'action' field must be a string"),
+    ],
+)
+def test_malformed_instruction(record, message):
     """An instruction that isn't a table with an action name is a parse error."""
-    with pytest.raises(AnsibleParserError):
+    with pytest.raises(AnsibleParserError, match=message):
         _parse(record)
 
 

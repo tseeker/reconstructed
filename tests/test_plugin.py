@@ -146,10 +146,11 @@ class TestOptions:
         with pytest.raises(AnsibleParserError, match="Incorrect plugin name"):
             _parse(plugin, inventory, tmp_path, [], plugin="constructed")
 
-    def test_missing_instructions(self, plugin, inventory, tmp_path):
-        """The ``instructions`` option is required."""
+    @pytest.mark.parametrize("source", ["", "instructions:\n"])
+    def test_missing_instructions(self, plugin, inventory, tmp_path, source):
+        """The ``instructions`` option is required, and can't be null."""
         path = tmp_path / "source.yml"
-        path.write_text("plugin: reconstructed\n")
+        path.write_text("plugin: reconstructed\n" + source)
         #
         with pytest.raises(AnsibleError, match="instructions"):
             plugin.parse(inventory, DataLoader(), str(path))
@@ -159,11 +160,19 @@ class TestOptions:
         with pytest.raises(AnsibleError, match="strictness"):
             _parse(plugin, inventory, tmp_path, [], strictness="nope")
 
-    @known_bug("malformed-instruction-errors")
-    @pytest.mark.parametrize("instructions", ["stop", [1], [{"msg": "x"}]])
-    def test_malformed_instructions(self, plugin, inventory, tmp_path, instructions):
+    @pytest.mark.parametrize(
+        "instructions, message",
+        [
+            ("stop", "Instruction must be a dictionary: 'stop'"),
+            ([1], "Instruction must be a dictionary: 1"),
+            ([{"msg": "x"}], "Instruction has no 'action' field"),
+        ],
+    )
+    def test_malformed_instructions(
+        self, plugin, inventory, tmp_path, instructions, message
+    ):
         """Instructions that aren't tables with an action are parse errors."""
-        with pytest.raises(AnsibleParserError):
+        with pytest.raises(AnsibleParserError, match=message):
             _parse(plugin, inventory, tmp_path, instructions)
 
     def test_parse_error(self, plugin, inventory, tmp_path):

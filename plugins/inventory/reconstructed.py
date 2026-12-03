@@ -1223,19 +1223,22 @@ class RciBlock(RcInstruction):
             try:
                 trace("block:")
                 with trace.nested():
-                    return self.run_section(self._block, host_name, context)
+                    result = self.run_section(self._block, host_name, context)
             except AnsibleError as e:
                 if not self._rescue:
                     raise
                 trace("rescue, after error: %s", e)
                 context.variables["reconstructed_error"] = str(e)
                 with trace.nested():
-                    return self.run_section(self._rescue, host_name, context)
+                    result = self.run_section(self._rescue, host_name, context)
         finally:
             if self._always:
                 trace("always:")
             with trace.nested():
-                self.run_section(self._always, host_name, context)
+                # No return here: it would swallow an error that rescue did
+                # not handle, and a stop must not.
+                always_result = self.run_section(self._always, host_name, context)
+        return result and always_result
 
     def run_section(self, section, host_name, context):
         """Execute a single section.

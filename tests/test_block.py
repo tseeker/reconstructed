@@ -286,20 +286,52 @@ class TestExecute:
         #
         assert _run(inventory, script) == (["r1", "a1"], None)
 
-    @known_bug("always-stop-ignored")
-    def test_stop_in_always(self, inventory):
+    @pytest.mark.parametrize(
+        "block, rescue, expected",
+        [
+            ([_step("b1")], [_step("r1")], (["b1", "a1"], None)),
+            ([_fail()], [_step("r1")], (["r1", "a1"], None)),
+            ([_fail()], [], (["a1"], "boom")),
+        ],
+        ids=["success", "rescued", "unhandled"],
+    )
+    def test_stop_in_always(self, inventory, block, rescue, expected):
         """A ``stop`` in the ``always`` section skips the rest of the section \
-                and of the script."""
+                and of the script, but doesn't discard an error that \
+                ``rescue`` didn't handle."""
         script = [
             {
                 "action": "block",
-                "block": [_step("b1")],
+                "block": block,
+                "rescue": rescue,
                 "always": [_step("a1"), {"action": "stop"}, _step("a2")],
             },
             _step("after"),
         ]
         #
-        assert _run(inventory, script) == (["b1", "a1"], None)
+        assert _run(inventory, script) == expected
+
+    def test_stop_in_nested_always(self, inventory):
+        """A ``stop`` in a nested block's ``always`` section skips the rest of \
+                the outer block's section and of the script, but the outer \
+                ``always`` section still runs."""
+        script = [
+            {
+                "action": "block",
+                "block": [
+                    {
+                        "action": "block",
+                        "block": [_step("inner")],
+                        "always": [{"action": "stop"}],
+                    },
+                    _step("b2"),
+                ],
+                "always": [_step("outer_always")],
+            },
+            _step("after"),
+        ]
+        #
+        assert _run(inventory, script) == (["inner", "outer_always"], None)
 
     def test_nested_without_rescue(self, inventory):
         """An error in a nested block without ``rescue`` is handled by the \

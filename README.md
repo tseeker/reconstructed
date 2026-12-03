@@ -89,7 +89,9 @@ fields may be used.
     local variable will contain the message of the error that caused the
     `rescue` list to be executed. This field may be omitted.
   * `always` contains a list of instructions that will be executed after
-    both other lists, independently of any error. This field may be omitted.
+    both other lists, independently of any error. A `stop` in this list
+    interrupts the script, but an error that `rescue` did not handle is still
+    raised. This field may be omitted.
 
 #### create_group
 

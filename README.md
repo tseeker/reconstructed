@@ -47,16 +47,14 @@ the action to perform. In addition, it may include fields which contain the
 action's details, as well as fields which implement various controls that
 apply to an action (loops, local variables, etc).
 
-The script can manipulate and use host facts. In addition, local variables
-which do not pollute the inventory are used automatically for e.g. loops, and
-can be defined manually.
-
-An error that no `block`'s `rescue` handles stops the script for the host. By
-default, the host is then skipped with a warning, and ends up as if the script
-had never run for it: the groups the script created and the links it added
-between groups are removed, the host leaves the groups the script added it to,
-its facts get their previous values back, it is not renamed, and the
-`run_once` actions it used up remain available to the next hosts.
+The script can manipulate and use host facts. It sees the host's inventory
+variables and those of the groups the host was in when the script started
+(not those of `host_vars/` and `group_vars/` files, which Ansible loads once
+the inventory is built); groups joined during the script do not bring their
+variables. It also sees the `inventory_hostname`, `inventory_hostname_short`
+and `group_names` magic variables; `group_names` follows the script's changes
+to the host's groups. In addition, local variables which do not pollute the
+inventory are used automatically for e.g. loops, and can be defined manually.
 
 ### Actions
 
@@ -138,14 +136,15 @@ used:
 
 This action changes the name of the current host. It can only be executed once
 for each host. The actual renaming will occur after the script has completed
-its execution for every host, so a host may take the name of another host that
-is renamed too, and two hosts may swap their names. A host cannot be renamed to
-the new name of another host, or to the name of a host that keeps it, which
-includes a host whose own rename is an error; this is an error for the host,
-which keeps its name and the other effects of the script. It requires the
-following field:
+its execution for every host: until then, `inventory_hostname` keeps the host's
+old name, a host may take the name of another host that is renamed too, and two
+hosts may swap their names. A host cannot be renamed to the new name of another
+host, or to the name of a host that keeps it, which includes a host whose own
+rename is an error; this is an error for the host, which keeps its name and the
+other effects of the script. It requires the following field:
 
-  * `name`: the new name of the host.
+  * `name`: the new name of the host, or a Jinja template that evaluates to
+    it.
 
 #### set_fact
 
@@ -180,10 +179,13 @@ behaviour.
 
 #### run_once
 
-If this field is set to a ``true``, it will cause the action to be executed
-only once. Only a host for which the `when` condition holds (for at least one
-item of a loop) uses it up; unlike the playbook keyword, where the first host's
-condition decides, a host whose condition is false leaves it for the next one.
+This field must contain a boolean. If it is `true`, the action will only be
+executed for one host. Only a host for which the `when` condition holds (for at
+least one item of a loop) uses it up; unlike the playbook keyword, where the
+first host's condition decides, a host whose condition is false leaves it for
+the next one. The host that uses it up runs every item of the loop whose
+condition holds. An action that fails once its condition holds is used up
+too, even if a `rescue` handles the error.
 
 #### loop and loop_var
 
@@ -210,6 +212,30 @@ The `when` field may be used to check a condition and prevent the execution
 of the action it is bound to if the condition isn't satisfied. The condition
 is evaluated once for each iteration of a loop. All local variables defined
 using `vars` are available for use in the condition.
+
+The condition must evaluate to a boolean, or to a value Ansible accepts as a
+boolean, such as the string `yes` or the number `0`; any other value is an
+error.
+
+### Errors and strictness
+
+An error stops the script for the current host at the failing instruction,
+unless a `block`'s `rescue` section handles it. What happens next depends on
+the `strictness` option, which may be set in the script's file:
+
+  * `host` (the default) skips the host: the error is displayed as a warning,
+    and the script goes on with the next host. The skipped host stays in the
+    inventory and ends up as if the script had never run for it: the groups
+    the script created and the links it added between groups are removed, the
+    host leaves the groups the script added it to, its facts get their
+    previous values back, it is not renamed, and the `run_once` actions it
+    used up remain available to the next hosts. A host skipped because its
+    new name conflicts with another host's (see `rename_host`) keeps the
+    script's other effects.
+  * `full` aborts the processing of the inventory source on the first error;
+    Ansible then reports the source as unparsable (only a warning unless
+    `INVENTORY_ANY_UNPARSED_IS_FAILED` is set), and the changes the script
+    already made, the failing host's included, are not undone.
 
 ### Tracing
 

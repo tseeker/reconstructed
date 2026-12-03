@@ -106,9 +106,6 @@ ISSUES_URL = "https://git.nocternity.net/projects/reconstructed/issues/"
 KNOWN_BUGS = {
     "block-locals-ignored": 12,
     "block-scope-leak": 13,
-    "doc-rename-host-name-field": 29,
-    "doc-strictness": 30,
-    "doc-fail-message-field": 31,
 }
 """Number of the issue that reports each known bug, by slug."""
 

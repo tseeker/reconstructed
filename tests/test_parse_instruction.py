@@ -9,7 +9,7 @@ from unittest import mock
 from ansible.errors import AnsibleParserError
 from ansible.inventory.data import InventoryData
 
-from . import known_bug, make_templar, reconstructed, trusted
+from . import make_templar, reconstructed, trusted
 
 
 def _parse(record):
@@ -177,7 +177,6 @@ def _documented_actions():
     return result
 
 
-@known_bug("doc-strictness")
 def test_readme_strictness():
     """The README documents the ``strictness`` option."""
     readme = os.path.join(os.path.dirname(__file__), "..", "README.md")
@@ -192,23 +191,7 @@ def test_documented_actions():
     assert set(_documented_actions()) == set(reconstructed.INSTR_OWN_FIELDS)
 
 
-_DOC_BUGS = {
-    "fail": "doc-fail-message-field",
-    "rename_host": "doc-rename-host-name-field",
-}
-"""Known bugs in the description of some actions."""
-
-
-def _doc_param(action):
-    """Build the parameter of ``test_documented_fields`` for an action."""
-    if action not in _DOC_BUGS:
-        return action
-    return pytest.param(action, marks=known_bug(_DOC_BUGS[action]))
-
-
-@pytest.mark.parametrize(
-    "action", [_doc_param(a) for a in sorted(reconstructed.INSTR_OWN_FIELDS)]
-)
+@pytest.mark.parametrize("action", sorted(reconstructed.INSTR_OWN_FIELDS))
 def test_documented_fields(action):
     """The description of each action names each of its own fields."""
     paragraph = _documented_actions()[action]

@@ -44,6 +44,13 @@ DOCUMENTATION = """
           with at least an C(action) field which determines which instruction
           must be executed. The instructions will be executed once for each
           inventory host.
+        - The instructions see the host's inventory variables and those of
+          the groups the host was in when the script started (not those of
+          C(host_vars/) and C(group_vars/) files, which Ansible loads once the
+          inventory is built); groups joined during the script do not bring
+          their variables. They also see the C(inventory_hostname),
+          C(inventory_hostname_short) and C(group_names) magic variables.
+          C(group_names) follows the script's changes to the host's groups.
         - Instructions may include various fields that act as control flow.
         - If the C(loop) field is present, it must contain a list (or a Jinja
           template that will return a list). The instruction will be repeated
@@ -53,11 +60,16 @@ DOCUMENTATION = """
           loop execution ends, the loop variable's previous state is restored.
         - The C(when) field, if present, must contain a Jinja expression
           representing a condition which will be checked before the instruction
-          is executed.
-        - The C(run_once) field will ensure that the instuction it is attached
-          to will only run one time at most. Only a host for which the
-          C(when) condition holds uses it up, unlike the playbook keyword
-          where the first host's condition decides.
+          is executed. It must evaluate to a boolean, or to a value Ansible
+          accepts as a boolean, such as the string C(yes) or the number C(0);
+          any other value is an error.
+        - The C(run_once) field, a boolean, will ensure that the instruction
+          it is attached to will only run for one host at most. Only a host
+          for which the C(when) condition holds (for at least one item of a
+          loop) uses it up, unlike the playbook keyword where the first
+          host's condition decides; that host runs every item whose condition
+          holds. An instruction that fails once its condition holds is used
+          up too, even if a C(rescue) handles the error.
         - The C(action) field must be set to one of the following values.
         - The C(block) action is another form of flow control, which can be
           used to repeat multiple instructions or make them obey a single
@@ -89,7 +101,7 @@ DOCUMENTATION = """
           entry and is evaluated using Jinja, along with the name of the
           current host. The message is written to the standard error.
         - C(fail) causes the computations for the current host to stop with
-          an error. The error message may be specified in the C(message)
+          an error. The error message may be specified in the C(msg)
           entry; if present, it will be evaluated using Jinja.
         - C(set_fact) and C(set_var) create a fact and a local variable,
           respectively. Local variables will only be kept during the execution
@@ -99,26 +111,35 @@ DOCUMENTATION = """
           Jinja templates.
         - C(stop) stops processing the list of instructions for the current
           host.
-        - C(rename_host) changes a host's name. It can only be executed once per
-          host. Hosts are renamed once the script has run for every host, so
-          a host may take the name of another host that is renamed too. A host
-          cannot be renamed to the new name of another host, or to the name of
-          a host that keeps it; this is an error for the host, which keeps its
-          name and the other effects of the script.
+        - C(rename_host) changes a host's name. The new name must be provided
+          in the C(name) entry, which may be a Jinja template. It can only be
+          executed once per host. Hosts are renamed once the script has run
+          for every host; until then, C(inventory_hostname) keeps the host's
+          old name, and a host may take the name of another host that is
+          renamed too. A host cannot be renamed to the new name of another
+          host, or to the name of a host that keeps it; this is an error for
+          the host, which keeps its name and the other effects of the script.
         type: list
         elements: dict
         required: True
       strictness:
         description:
-        - The C(host) setting will cause an error to skip the host being
-          processed, and the C(full) setting will abort the execution
-          altogether.
-        - A host skipped because of an error that no C(rescue) handles ends
-          up as if the script had never run for it. The groups the script
-          created and the links it added between groups are removed, the
-          host leaves the groups the script added it to, its facts get their
-          previous values back, it is not renamed, and the C(run_once)
-          instructions it used up remain available to the next hosts.
+        - What to do when an error that no C(rescue) section handles stops
+          the script for a host, at the failing instruction.
+        - With C(host), the host is skipped; the error is displayed as a
+          warning, and the script goes on with the next host. The skipped
+          host stays in the inventory and ends up as if the script had never
+          run for it. The groups the script created and the links it added
+          between groups are removed, the host leaves the groups the script
+          added it to, its facts get their previous values back, it is not
+          renamed, and the C(run_once) instructions it used up remain
+          available to the next hosts. A host skipped because its new name
+          conflicts with another host's keeps the script's other effects.
+        - With C(full), the first error aborts the processing of the
+          inventory source; Ansible then reports the source as unparsable
+          (only a warning unless C(INVENTORY_ANY_UNPARSED_IS_FAILED) is set),
+          and the changes the script already made, the failing host's
+          included, are not undone.
         required: False
         choices: ['host', 'full']
         default: host

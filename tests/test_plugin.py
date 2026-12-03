@@ -356,7 +356,6 @@ class TestVariables:
         #
         assert _facts(inventory, "h1") == {"name": "h1", "groups": ["child", "parent"]}
 
-    @known_bug("group-names-stale")
     def test_group_names_updated(self, plugin, inventory, tmp_path):
         """``group_names`` includes the groups that the script added the host \
                 to, with ``create_group`` or ``add_host``."""
@@ -372,6 +371,41 @@ class TestVariables:
         facts = _facts(inventory, "h3")
         assert facts["created"] == ["g"]
         assert facts["added"] == ["child", "g", "parent"]
+
+    def test_group_names_new_parent(self, plugin, inventory, tmp_path):
+        """``group_names`` includes the groups that the script made parents \
+                of the host's groups, with ``add_child`` or ``create_group``."""
+        script = [
+            {"action": "create_group", "group": "top"},
+            {"action": "add_child", "group": "top", "child": "child"},
+            {"action": "set_fact", "name": "child", "value": "{{ group_names }}"},
+            {"action": "create_group", "group": "above"},
+            {"action": "create_group", "group": "parent", "parent": "above"},
+            {"action": "set_fact", "name": "parent", "value": "{{ group_names }}"},
+        ]
+        #
+        _parse(plugin, inventory, tmp_path, script)
+        #
+        facts = _facts(inventory, "h1")
+        assert facts["child"] == ["child", "parent", "top"]
+        assert facts["parent"] == ["above", "child", "parent", "top"]
+
+    def test_group_names_hidden_by_local(self, plugin, inventory, tmp_path):
+        """A local variable named ``group_names`` still hides the updated \
+                value, which shows once the local variable goes out of scope."""
+        script = [
+            {"action": "add_host", "group": "parent", "vars": {"group_names": "l"}},
+            {"action": "set_fact", "name": "vars", "value": "{{ group_names }}"},
+            {"action": "set_var", "name": "group_names", "value": "l"},
+            {"action": "add_host", "group": "child"},
+            {"action": "set_fact", "name": "set_var", "value": "{{ group_names }}"},
+        ]
+        #
+        _parse(plugin, inventory, tmp_path, script)
+        #
+        facts = _facts(inventory, "h3")
+        assert facts["vars"] == ["parent"]
+        assert facts["set_var"] == "l"
 
 
 class TestRename:

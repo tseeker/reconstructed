@@ -797,6 +797,23 @@ class RcInstruction(abc.ABC):
             )
         return real_name
 
+    def update_group_names(self, host_name, context):
+        """Update the ``group_names`` host variable after a change to groups.
+
+        The host's variables, including ``group_names``, are computed before
+        the first instruction. Instructions that may add the host to a group,
+        directly or through a parent, call this so that the instructions that
+        follow see the host's current groups. ``Host.get_magic_vars`` computes
+        the value as it does for the initial one, and a local variable of the
+        same name keeps hiding it.
+
+        Args:
+            host_name: the name of the host being processed
+            context: the execution context
+        """
+        group_names = self._inventory.hosts[host_name].get_magic_vars()["group_names"]
+        context.variables._set_host_var("group_names", group_names)
+
     @abc.abstractmethod
     def execute_action(self, host_name, context):
         """Execute the instruction.
@@ -874,6 +891,7 @@ class RciCreateGroup(RcInstruction):
         if self._add_host:
             self._inventory.add_host(host_name, group=name)
             effects.append("host added")
+        self.update_group_names(host_name, context)
         context.trace("group %s: %s", name, ", ".join(effects))
         return True
 
@@ -902,6 +920,7 @@ class RciAddHost(RcInstruction):
             context.variables, self._may_be_template, self._group, must_exist=True
         )
         self._inventory.add_host(host_name, group=name)
+        self.update_group_names(host_name, context)
         context.trace("host added to group %s", name)
         return True
 
@@ -946,6 +965,7 @@ class RciAddChild(RcInstruction):
                 "%s: group '%s' cannot be its own child" % (self._action, group)
             )
         self._inventory.add_child(group, child)
+        self.update_group_names(host_name, context)
         context.trace("group %s added to group %s", child, group)
         return True
 

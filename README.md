@@ -131,7 +131,11 @@ used:
 
 This action changes the name of the current host. It can only be executed once
 for each host. The actual renaming will occur after the script has completed
-its execution. It requires the following field:
+its execution for every host, so a host may take the name of another host that
+is renamed too, and two hosts may swap their names. A host cannot be renamed to
+the new name of another host, or to the name of a host that keeps it, which
+includes a host whose own rename is an error; this is an error for the host,
+which keeps its name. It requires the following field:
 
   * `name`: the new name of the host.
 

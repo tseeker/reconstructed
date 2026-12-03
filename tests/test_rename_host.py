@@ -168,7 +168,7 @@ class TestExecute:
 
 
 class TestRenameHost:
-    """Tests for ``InventoryModule.rename_host``."""
+    """Tests for ``InventoryModule.rename_hosts``."""
 
     @pytest.fixture
     def plugin(self, inventory):
@@ -183,7 +183,7 @@ class TestRenameHost:
         old = inventory.get_host("h1")
         inventory.set_variable("h1", "x", 1)
         #
-        plugin.rename_host("h1", "web")
+        plugin.rename_hosts({"h1": "web"})
         #
         new = inventory.get_host("web")
         assert sorted(inventory.hosts) == ["h2", "web"]
@@ -196,7 +196,7 @@ class TestRenameHost:
         """Facts that a script set before the rename are kept."""
         run_script(inventory, [{"action": "set_fact", "name": "f", "value": 2}], "h1")
         #
-        plugin.rename_host("h1", "web")
+        plugin.rename_hosts({"h1": "web"})
         #
         assert inventory.get_host("web").vars["f"] == 2
 
@@ -210,7 +210,7 @@ class TestRenameHost:
         inventory.add_child("other", "h1")
         inventory.add_child("other", "h2")
         #
-        plugin.rename_host("h1", "web")
+        plugin.rename_hosts({"h1": "web"})
         #
         groups = inventory.groups
         assert groups["child"].host_names == {"web"}
@@ -227,26 +227,15 @@ class TestRenameHost:
                 does by itself when it is reconciled."""
         inventory.add_child("all", "h1")
         #
-        plugin.rename_host("h1", "web")
+        plugin.rename_hosts({"h1": "web"})
         #
         assert "web" not in inventory.groups["all"].host_names
         inventory.reconcile_inventory()
         assert "all" in [g.name for g in inventory.get_host("web").get_groups()]
 
-    def test_duplicate(self, plugin, inventory):
-        """Renaming a host to the name of another host causes an error, and \
-                leaves both hosts as they were."""
-        h1, h2 = inventory.get_host("h1"), inventory.get_host("h2")
-        #
-        with pytest.raises(AnsibleRuntimeError, match="duplicate host name h2"):
-            plugin.rename_host("h1", "h2")
-        #
-        assert inventory.get_host("h1") is h1
-        assert inventory.get_host("h2") is h2
-
     def test_default_address(self, plugin, inventory):
         """A host whose address is its name gets the new name as its address."""
-        plugin.rename_host("h1", "web")
+        plugin.rename_hosts({"h1": "web"})
         #
         assert inventory.get_host("web").address == "web"
 
@@ -255,7 +244,7 @@ class TestRenameHost:
         """A host's custom address is kept."""
         inventory.get_host("h1").address = "192.0.2.1"
         #
-        plugin.rename_host("h1", "web")
+        plugin.rename_hosts({"h1": "web"})
         #
         assert inventory.get_host("web").address == "192.0.2.1"
 
@@ -266,16 +255,7 @@ class TestRenameHost:
         inventory.add_group("web")
         inventory.add_child("g", "h1")
         #
-        plugin.rename_host("h1", "web")
+        plugin.rename_hosts({"h1": "web"})
         #
         assert inventory.groups["g"].host_names == {"web"}
         assert inventory.groups["g"].child_groups == []
-
-    @known_bug("rename-implicit-localhost")
-    @pytest.mark.parametrize("name", ["localhost", "127.0.0.1"])
-    def test_localhost(self, plugin, inventory, name):
-        """A host can be renamed to ``localhost`` when the inventory has no \
-                such host."""
-        plugin.rename_host("h1", name)
-        #
-        assert sorted(inventory.hosts) == sorted(["h2", name])

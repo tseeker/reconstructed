@@ -449,27 +449,50 @@ class TestRename:
         assert sorted(inventory.hosts) == ["H1", "h2", "h3"]
         assert ", 1 renamed," in _summary(plugin)
 
-    @known_bug("rename-chain")
     @pytest.mark.parametrize(
         "new_names",
-        [{"a": "b", "b": "c"}, {"a": "b", "b": "a"}],
-        ids=["chain", "swap"],
+        [
+            {"a": "b", "b": "c"},
+            {"b": "c", "a": "b"},
+            {"a": "b", "b": "a"},
+            {"a": "b", "b": "c", "c": "a"},
+        ],
+        ids=["chain", "chain-reversed", "swap", "cycle"],
     )
     def test_existing_names(self, plugin, tmp_path, new_names):
         """A host can be renamed to the name of another host that is renamed \
-                too."""
+                too, whatever the order of the hosts; each host keeps its \
+                variables, groups and identifier."""
         inventory = InventoryData()
+        uuids = {}
         for host, new_name in new_names.items():
             inventory.add_host(host)
+            inventory.add_group("g_" + host)
+            inventory.add_child("g_" + host, host)
             inventory.set_variable(host, "old", host)
             inventory.set_variable(host, "new", new_name)
+            uuids[host] = inventory.hosts[host]._uuid
         script = [{"action": "rename_host", "name": "{{ new }}"}]
         #
         _parse(plugin, inventory, tmp_path, script)
         #
-        assert {h: _facts(inventory, h)["old"] for h in inventory.hosts} == {
-            new: old for old, new in new_names.items()
-        }
+        assert sorted(inventory.hosts) == sorted(new_names.values())
+        for old, new in new_names.items():
+            assert _facts(inventory, new)["old"] == old
+            assert _members(inventory, "g_" + old) == [new]
+            assert inventory.hosts[new]._uuid == uuids[old]
+        assert _summary(plugin).endswith(", %d renamed, 0 skipped" % len(new_names))
+
+    def test_own_name(self, plugin, inventory, tmp_path):
+        """A rename to the host's own name changes nothing, and is not \
+                counted."""
+        script = [{"action": "rename_host", "name": "{{ inventory_hostname }}"}]
+        #
+        _parse(plugin, inventory, tmp_path, script)
+        #
+        assert sorted(inventory.hosts) == ["h1", "h2", "h3"]
+        assert _members(inventory, "child") == ["h1"]
+        assert _summary(plugin).endswith(", 0 renamed, 0 skipped")
 
     @staticmethod
     def _rename(plugin, inventory, tmp_path, new_names, strictness):
@@ -496,16 +519,14 @@ class TestRename:
     COLLISION = {"h1": "x", "h2": "x", "h3": "y"}
     """Renames of two hosts to the same name, and of a third host."""
 
-    @known_bug("rename-duplicate-target")
     def test_duplicate_full(self, plugin, inventory, tmp_path):
         """With ``strictness: full``, a rename to the final name of another \
                 host is an error, and no host is renamed."""
-        with pytest.raises(AnsibleError, match="h3"):
+        with pytest.raises(AnsibleError, match="cannot rename h2 to h3"):
             self._rename(plugin, inventory, tmp_path, self.DUPLICATE, "full")
         #
         assert sorted(inventory.hosts) == ["h1", "h2", "h3"]
 
-    @known_bug("rename-duplicate-target")
     def test_duplicate_host(self, plugin, inventory, tmp_path):
         """With ``strictness: host``, a host whose new name is the final name \
                 of another host is skipped with a warning and keeps its name; \
@@ -518,16 +539,16 @@ class TestRename:
         assert warnings[0].startswith("reconstructed - error on host h2")
         assert _summary(plugin).endswith(", 1 renamed, 1 skipped")
 
-    @known_bug("rename-duplicate-target")
     def test_collision_full(self, plugin, inventory, tmp_path):
         """With ``strictness: full``, two hosts renamed to the same name are \
                 an error, and no host is renamed."""
-        with pytest.raises(AnsibleError, match=r"\bx\b"):
+        with pytest.raises(
+            AnsibleError, match="rename_host: cannot rename h1 to x: other hosts"
+        ):
             self._rename(plugin, inventory, tmp_path, self.COLLISION, "full")
         #
         assert sorted(inventory.hosts) == ["h1", "h2", "h3"]
 
-    @known_bug("rename-duplicate-target")
     def test_collision_host(self, plugin, inventory, tmp_path):
         """With ``strictness: host``, two hosts renamed to the same name are \
                 both skipped with a warning and keep their names; the other \
@@ -540,6 +561,67 @@ class TestRename:
         assert warnings[0].startswith("reconstructed - error on host h1")
         assert warnings[1].startswith("reconstructed - error on host h2")
         assert _summary(plugin).endswith(", 1 renamed, 2 skipped")
+
+    def test_cascade_host(self, plugin, inventory, tmp_path):
+        """With ``strictness: host``, a host that keeps its name because its \
+                rename conflicts makes the rename of another host to that \
+                name conflict too."""
+        inventory.add_host("h4")
+        #
+        new_names = {"h1": "h2", "h2": "h3", "h4": "a"}
+        self._rename(plugin, inventory, tmp_path, new_names, "host")
+        #
+        assert sorted(inventory.hosts) == ["a", "h1", "h2", "h3"]
+        assert _warnings(plugin) == [
+            "reconstructed - error on host h2: "
+            "rename_host: cannot rename h2 to h3: a host keeps that name",
+            "reconstructed - error on host h1: "
+            "rename_host: cannot rename h1 to h2: a host keeps that name",
+        ]
+        assert _summary(plugin).endswith(", 1 renamed, 2 skipped")
+
+    @pytest.mark.parametrize("name", ["localhost", "127.0.0.1"])
+    def test_localhost(self, plugin, inventory, tmp_path, name):
+        """A host can be renamed to ``localhost`` when the inventory has no \
+                such host, without creating the implicit one."""
+        self._rename(plugin, inventory, tmp_path, {"h1": name}, "full")
+        #
+        assert sorted(inventory.hosts) == sorted(["h2", "h3", name])
+        assert _members(inventory, "child") == [name]
+        assert inventory.localhost is inventory.hosts[name]
+
+    def test_localhost_swap(self, plugin, inventory, tmp_path):
+        """A host can swap its name with ``localhost``, which then is the \
+                inventory's localhost, without a duplicate localhost \
+                warning."""
+        inventory.add_host("localhost")
+        #
+        with mock.patch("ansible.inventory.data.display") as display:
+            self._rename(
+                plugin,
+                inventory,
+                tmp_path,
+                {"h1": "localhost", "localhost": "h1"},
+                "full",
+            )
+        #
+        assert sorted(inventory.hosts) == ["h1", "h2", "h3", "localhost"]
+        assert _members(inventory, "child") == ["localhost"]
+        assert inventory.localhost is inventory.hosts["localhost"]
+        assert display.warning.call_args_list == []
+
+    def test_real_localhost(self, plugin, inventory, tmp_path):
+        """A rename to ``localhost`` conflicts when the inventory has a \
+                ``localhost`` host."""
+        inventory.add_host("localhost")
+        #
+        self._rename(plugin, inventory, tmp_path, {"h1": "localhost"}, "host")
+        #
+        assert sorted(inventory.hosts) == ["h1", "h2", "h3", "localhost"]
+        assert _warnings(plugin) == [
+            "reconstructed - error on host h1: rename_host: cannot rename h1 to "
+            "localhost: a host keeps that name"
+        ]
 
 
 class TestDisplay:

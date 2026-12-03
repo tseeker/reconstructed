@@ -3,6 +3,7 @@ import contextlib
 import copy
 import keyword
 import os
+from collections import Counter
 from fnmatch import fnmatchcase
 
 from ansible import constants as C
@@ -98,7 +99,11 @@ DOCUMENTATION = """
         - C(stop) stops processing the list of instructions for the current
           host.
         - C(rename_host) changes a host's name. It can only be executed once per
-          host.
+          host. Hosts are renamed once the script has run for every host, so
+          a host may take the name of another host that is renamed too. A host
+          cannot be renamed to the new name of another host, or to the name of
+          a host that keeps it; this is an error for the host, which keeps its
+          name.
         type: list
         elements: dict
         required: True
@@ -1359,7 +1364,7 @@ class InventoryModule(BaseInventoryPlugin):
         # Execute it for each host
         groups_before = len(self.inventory.groups)
         hosts = list(inventory.hosts)
-        rename = []
+        renames = {}
         skipped = 0
         for host in hosts:
             trace = self.get_tracer(host, trace_patterns)
@@ -1373,22 +1378,23 @@ class InventoryModule(BaseInventoryPlugin):
                 self.warn_host_error(host, e)
                 skipped += 1
                 continue
-            if new_name is not None:
-                rename.append((host, new_name))
+            if new_name is not None and new_name.lower() != host.lower():
+                renames[host] = new_name
         # Rename hosts
-        renamed = 0
-        for old_name, new_name in rename:
-            if old_name.lower() == new_name.lower():
-                continue
-            self.rename_host(old_name, new_name)
-            renamed += 1
+        conflicts = self.check_renames(renames)
+        if conflicts and self.get_option("strictness") == "full":
+            raise next(iter(conflicts.values()))
+        for host, error in conflicts.items():
+            self.warn_host_error(host, error)
+        skipped += len(conflicts)
+        self.rename_hosts(renames)
         self.display.vv(
             "reconstructed: %s: %d hosts, %d groups created, %d renamed, %d skipped"
             % (
                 source,
                 len(hosts),
                 len(self.inventory.groups) - groups_before,
-                renamed,
+                len(renames),
                 skipped,
             )
         )
@@ -1464,31 +1470,77 @@ class InventoryModule(BaseInventoryPlugin):
             % (source, "\n".join("  " + s for s in output))
         )
 
-    def rename_host(self, old_name, new_name):
-        """Renames a host.
+    def check_renames(self, renames):
+        """Find the renames that conflict with the final names of the hosts.
 
-        This method "renames" a host by removing the host's current inventory
-        record and creating a new one with the same data, except for the name.
+        A rename conflicts when its new name is also the new name of another
+        host, or the name of a host that keeps it. A host whose rename
+        conflicts keeps its name, which may cause another conflict, so the
+        check is repeated until there is none left.
 
         Args:
-            old_name: the host's old name
-            new_name: the host's new name
+            renames: the new name of each host to rename, by old name. The
+                renames that conflict are removed from it.
+
+        Returns:
+            the error for each host whose rename conflicts, by old name, in
+            the order they were found
         """
-        if self.inventory.get_host(new_name) is not None:
-            raise AnsibleRuntimeError("duplicate host name %s" % (new_name,))
-        host = self.inventory.get_host(old_name)
-        group_names = []
-        for g in host.get_groups():
-            if g.name == "all":
-                continue
-            if old_name in g.host_names:
-                group_names.append(g.name)
-        self.inventory.remove_host(host)
-        self.inventory.add_host(new_name)
-        new_host = self.inventory.get_host(new_name)
-        new_host._uuid = host._uuid
-        if host.address == host.name:
-            new_host.address = new_name
-        new_host.vars = host.vars
-        for group in group_names:
-            self.inventory.add_host(new_name, group=group)
+        conflicts = {}
+        while True:
+            targets = Counter(renames.values())
+            found = {}
+            for old_name, new_name in renames.items():
+                if targets[new_name] > 1:
+                    reason = "other hosts are renamed to that name"
+                elif new_name in self.inventory.hosts and new_name not in renames:
+                    reason = "a host keeps that name"
+                else:
+                    continue
+                found[old_name] = AnsibleRuntimeError(
+                    "rename_host: cannot rename %s to %s: %s"
+                    % (old_name, new_name, reason)
+                )
+            if not found:
+                return conflicts
+            for old_name in found:
+                del renames[old_name]
+            conflicts.update(found)
+
+    def rename_hosts(self, renames):
+        """Rename hosts.
+
+        This method "renames" hosts by removing their inventory records and
+        creating new ones with the same data, except for the name. All hosts
+        are removed before the new ones are added, so a host may take the old
+        name of another.
+
+        Args:
+            renames: the new name of each host to rename, by old name. The
+                new names must be distinct, and none may be the name of a host
+                that is not renamed.
+        """
+        removed = []
+        for old_name, new_name in renames.items():
+            host = self.inventory.hosts[old_name]
+            group_names = []
+            for g in host.get_groups():
+                if g.name == "all":
+                    continue
+                if old_name in g.host_names:
+                    group_names.append(g.name)
+            self.inventory.remove_host(host)
+            # ansible-core's remove_host leaves a removed localhost as the
+            # inventory's localhost.
+            if self.inventory.localhost is host:
+                self.inventory.localhost = None
+            removed.append((host, new_name, group_names))
+        for host, new_name, group_names in removed:
+            self.inventory.add_host(new_name)
+            new_host = self.inventory.hosts[new_name]
+            new_host._uuid = host._uuid
+            if host.address == host.name:
+                new_host.address = new_name
+            new_host.vars = host.vars
+            for group in group_names:
+                self.inventory.add_host(new_name, group=group)

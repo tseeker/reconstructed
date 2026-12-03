@@ -169,7 +169,9 @@ behaviour.
 #### run_once
 
 If this field is set to a ``true``, it will cause the action to be executed
-only once.
+only once. Only a host for which the `when` condition holds (for at least one
+item of a loop) uses it up; unlike the playbook keyword, where the first host's
+condition decides, a host whose condition is false leaves it for the next one.
 
 #### loop and loop_var
 

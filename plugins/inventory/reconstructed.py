@@ -53,7 +53,9 @@ DOCUMENTATION = """
           representing a condition which will be checked before the instruction
           is executed.
         - The C(run_once) field will ensure that the instuction it is attached
-          to will only run one time at most.
+          to will only run one time at most. Only a host for which the
+          C(when) condition holds uses it up, unlike the playbook keyword
+          where the first host's condition decides.
         - The C(action) field must be set to one of the following values.
         - The C(block) action is another form of flow control, which can be
           used to repeat multiple instructions or make them obey a single
@@ -648,8 +650,6 @@ class RcInstruction(abc.ABC):
             if self._executed_once is True:
                 trace("run_once: already executed, skipped")
                 return True
-            if self._executed_once is False:
-                self._executed_once = True
             # Save previous loop and local variables state
             context.variables._script_stack_push(self._save)
             try:
@@ -690,6 +690,10 @@ class RcInstruction(abc.ABC):
             return True
         if self._condition is not None:
             trace("when %r: true", self._condition)
+        if self._executed_once is False:
+            # Used up before the action runs, so that an action that fails
+            # is not attempted again for the next host.
+            self._executed_once = True
         return self.execute_action(host_name, context)
 
     def evaluate_condition(self, host_name, variables):

@@ -1,13 +1,12 @@
 """Unit tests for the instruction base class."""
 import pytest
 from unittest import mock
-from ansible.errors import AnsibleParserError, AnsibleRuntimeError
+from ansible.errors import AnsibleError, AnsibleParserError, AnsibleRuntimeError
 from ansible.inventory.data import InventoryData
 from ansible.parsing.dataloader import DataLoader
 from ansible.template import Templar
 
 from . import (
-    known_bug,
     parse_script,
     reconstructed,
     run_instructions,
@@ -504,8 +503,9 @@ class TestRunFor:
         instr.run_iteration.assert_called_once_with(hn, context)
 
     def test_run_once_first_time(self, instr, context):
-        """The method updates the execution flag and executes the iteration \
-                if it is set to run once but hasn't been called yet."""
+        """The method executes the iteration if it is set to run once but \
+                hasn't been used up yet, and leaves the execution flag to \
+                ``run_iteration()``."""
         hn = object()
         save = object()
         instr._save = save
@@ -513,7 +513,7 @@ class TestRunFor:
         #
         rv = instr.run_for(hn, context)
         #
-        assert instr._executed_once is True
+        assert instr._executed_once is False
         context.variables._script_stack_push.assert_called_once_with(save)
         context.variables._script_stack_pop.assert_called_once_with()
         instr.run_iteration.assert_called_once_with(hn, context)
@@ -679,6 +679,30 @@ class TestRunIteration:
         #
         instr.execute_action.assert_called_once_with(hn, context)
         assert rv is False
+
+    def test_run_once_cond_false(self, instr, context):
+        """A ``run_once`` instruction whose condition is not satisfied is not \
+                used up."""
+        instr._condition = "cond"
+        instr._executed_once = False
+        instr.evaluate_condition.return_value = False
+        #
+        instr.run_iteration(object(), context)
+        #
+        assert instr._executed_once is False
+
+    def test_run_once_cond_true(self, instr, context):
+        """A ``run_once`` instruction whose condition is satisfied is used up \
+                before its action is executed."""
+        instr._condition = "cond"
+        instr._executed_once = False
+        instr.evaluate_condition.return_value = True
+        instr.execute_action.side_effect = lambda *a: instr._executed_once
+        #
+        rv = instr.run_iteration(object(), context)
+        #
+        assert rv is True
+        assert instr._executed_once is True
 
     def test_trace_locals(self, instr, context):
         """The value of each local variable is traced once computed."""
@@ -1227,7 +1251,6 @@ class TestScript:
         assert sorted(self._facts(inventory, "h1")) == ["f_a", "f_b"]
         assert self._facts(inventory, "h2") == {}
 
-    @known_bug("run-once-false-condition")
     def test_run_once_false_condition(self, inventory):
         """An instruction with ``run_once`` whose condition is false for the \
                 first host runs for the first host where it is true, and for \
@@ -1242,4 +1265,71 @@ class TestScript:
         #
         assert self._facts(inventory, "h1") == {}
         assert self._facts(inventory, "h2") == {"f": True}
+        assert self._facts(inventory, "h3") == {}
+
+    def test_run_once_loop_condition(self, inventory):
+        """A looped instruction with ``run_once`` is used up by the first host \
+                whose condition is true for at least one item, which runs it \
+                for all the items where the condition is true."""
+        inventory.add_host("h3")
+        instructions = parse_script(
+            inventory,
+            [
+                self._fact(
+                    "f_{{ item }}",
+                    loop=["a", "b", "c"],
+                    when="item in x",
+                    run_once=True,
+                )
+            ],
+        )
+        #
+        for host, x in (("h1", []), ("h2", ["b", "c"]), ("h3", ["a"])):
+            run_instructions(instructions, host, {"x": x})
+        #
+        assert self._facts(inventory, "h1") == {}
+        assert sorted(self._facts(inventory, "h2")) == ["f_b", "f_c"]
+        assert self._facts(inventory, "h3") == {}
+
+    def test_run_once_errors(self, inventory):
+        """An instruction with ``run_once`` is not used up by a host whose \
+                condition fails, but it is by a host whose action fails after \
+                the condition held."""
+        inventory.add_host("h3")
+        inventory.add_host("h4")
+        instructions = parse_script(
+            inventory, [self._fact("f", value="{{ v }}", when="x", run_once=True)]
+        )
+        #
+        with pytest.raises(AnsibleError):
+            run_instructions(instructions, "h1")
+        run_instructions(instructions, "h2", {"x": False})
+        with pytest.raises(AnsibleError):
+            run_instructions(instructions, "h3", {"x": True})
+        run_instructions(instructions, "h4", {"x": True, "v": 1})
+        #
+        assert self._facts(inventory, "h4") == {}
+
+    def test_run_once_block(self, inventory):
+        """A block with ``run_once`` is used up by the first host for which \
+                the block's own condition is true, whatever its instructions \
+                do."""
+        inventory.add_host("h3")
+        instructions = parse_script(
+            inventory,
+            [
+                {
+                    "action": "block",
+                    "when": "x > 0",
+                    "run_once": True,
+                    "block": [self._fact("b"), self._fact("f", when="x == 2")],
+                }
+            ],
+        )
+        #
+        for host, x in (("h1", 0), ("h2", 1), ("h3", 2)):
+            run_instructions(instructions, host, {"x": x})
+        #
+        assert self._facts(inventory, "h1") == {}
+        assert self._facts(inventory, "h2") == {"b": True}
         assert self._facts(inventory, "h3") == {}

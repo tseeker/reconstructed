@@ -150,19 +150,20 @@ def test_example(example_run):
 
 def test_script(script_run):
     """With the collection's name in the source, the script's templates are \
-            rendered, a failing host is skipped with a warning, hosts are \
-            renamed, and the summary is displayed with ``-vv``."""
+            rendered, a failing host is skipped with a warning and its group \
+            removed, hosts are renamed, and the summary is displayed with \
+            ``-vv``."""
     data = _load(script_run.stdout)
     #
     assert sorted(data["_meta"]["hostvars"]) == ["h1x", "h2"]
     assert data["_meta"]["hostvars"]["h1x"] == _normalise({"n": 1, "f": 10})
     assert data["g1"] == {"hosts": ["h1x"]}
-    assert data["g2"] == {"hosts": ["h2"]}
+    assert "g2" not in data
     stderr = _text(script_run.stderr)
     assert "reconstructed - error on host h2" in stderr
     assert "2 is too big" in stderr
     assert (
-        "reconstructed: 01-script.yml: 2 hosts, 2 groups created, 1 renamed, "
+        "reconstructed: 01-script.yml: 2 hosts, 1 groups created, 1 renamed, "
         "1 skipped" in stderr
     )
 

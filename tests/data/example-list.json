@@ -15,8 +15,7 @@
                     "network": "death",
                     "service": "evil",
                     "unredeemable": true
-                },
-                "inv__managed": true
+                }
             },
             "localhost": {
                 "inv__managed": false

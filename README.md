@@ -51,6 +51,13 @@ The script can manipulate and use host facts. In addition, local variables
 which do not pollute the inventory are used automatically for e.g. loops, and
 can be defined manually.
 
+An error that no `block`'s `rescue` handles stops the script for the host. By
+default, the host is then skipped with a warning, and ends up as if the script
+had never run for it: the groups the script created and the links it added
+between groups are removed, the host leaves the groups the script added it to,
+its facts get their previous values back, it is not renamed, and the
+`run_once` actions it used up remain available to the next hosts.
+
 ### Actions
 
 The following actions may be used in a `reconstructed` script.
@@ -135,7 +142,8 @@ its execution for every host, so a host may take the name of another host that
 is renamed too, and two hosts may swap their names. A host cannot be renamed to
 the new name of another host, or to the name of a host that keeps it, which
 includes a host whose own rename is an error; this is an error for the host,
-which keeps its name. It requires the following field:
+which keeps its name and the other effects of the script. It requires the
+following field:
 
   * `name`: the new name of the host.
 

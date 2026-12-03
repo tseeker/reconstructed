@@ -1,6 +1,7 @@
 import abc
 import contextlib
 import copy
+import functools
 import keyword
 import os
 from collections import Counter
@@ -103,7 +104,7 @@ DOCUMENTATION = """
           a host may take the name of another host that is renamed too. A host
           cannot be renamed to the new name of another host, or to the name of
           a host that keeps it; this is an error for the host, which keeps its
-          name.
+          name and the other effects of the script.
         type: list
         elements: dict
         required: True
@@ -112,6 +113,12 @@ DOCUMENTATION = """
         - The C(host) setting will cause an error to skip the host being
           processed, and the C(full) setting will abort the execution
           altogether.
+        - A host skipped because of an error that no C(rescue) handles ends
+          up as if the script had never run for it. The groups the script
+          created and the links it added between groups are removed, the
+          host leaves the groups the script added it to, its facts get their
+          previous values back, it is not renamed, and the C(run_once)
+          instructions it used up remain available to the next hosts.
         required: False
         choices: ['host', 'full']
         default: host
@@ -168,6 +175,55 @@ def is_host_name(name):
         ``True`` if the string is a valid host name, ``False`` otherwise
     """
     return bool(addresses.patterns["hostname"].fullmatch(name)) and "[" not in name
+
+
+def sync_host_groups(host, groups):
+    """Set a host's groups to the groups it is a member of and their ancestors.
+
+    Args:
+        host: the host
+        groups: a list that contains all these groups, whose order is kept
+    """
+    kept = set()
+    for group in groups:
+        if host.name in group.host_names:
+            kept.add(group)
+            kept.update(group.get_ancestors())
+    host.groups = [g for g in groups if g in kept]
+
+
+def remove_host_from_group(group, host):
+    """Remove a host from a group.
+
+    ``Group.remove_host`` also removes from the host's groups the ancestors of
+    the group that none of the host's other groups descends from, even one the
+    host is a member of, so the host's groups are computed again.
+
+    Args:
+        group: the group
+        host: the host, which must be a member of the group
+    """
+    groups = list(host.groups)
+    group.remove_host(host)
+    sync_host_groups(host, groups)
+
+
+def remove_child_group(parent, child, depths):
+    """Remove a group from the children of another group.
+
+    Args:
+        parent: the parent group
+        child: the child group
+        depths: the depth of the child group and of its descendants before it
+            was added to the parent
+    """
+    parent.clear_hosts_cache()
+    parent.child_groups.remove(child)
+    child.parent_groups.remove(parent)
+    for group, depth in depths.items():
+        group.depth = depth
+    for host in child.get_hosts():
+        sync_host_groups(host, host.groups)
 
 
 INSTR_COMMON_FIELDS = ("action", "loop", "loop_var", "run_once", "vars", "when")
@@ -249,7 +305,10 @@ class Context:
 
     This class contains the script's context when it is executed for a given
     host. This includes the variable storage instance, the host's new name if a
-    ``rename_host`` instruction has been executed, and the tracer.
+    ``rename_host`` instruction has been executed, the tracer, and the undo
+    journal: the functions that undo each change the script made to the
+    inventory's groups or to the ``run_once`` instructions, in the order of the
+    changes.
     """
 
     def __init__(self, host_vars, trace=NO_TRACE):
@@ -262,6 +321,7 @@ class Context:
         self.variables = VariableStorage(host_vars)
         self.new_name = None
         self.trace = trace
+        self.undo = []
 
 
 class VariableStorage:
@@ -696,9 +756,13 @@ class RcInstruction(abc.ABC):
         if self._condition is not None:
             trace("when %r: true", self._condition)
         if self._executed_once is False:
-            # Used up before the action runs, so that an action that fails
-            # is not attempted again for the next host.
+            # Used up before the action runs, so that an action whose error
+            # is rescued is not attempted again for the next host. A host
+            # skipped after an error makes it available again.
             self._executed_once = True
+            context.undo.append(
+                functools.partial(setattr, self, "_executed_once", False)
+            )
         return self.execute_action(host_name, context)
 
     def evaluate_condition(self, host_name, variables):
@@ -819,6 +883,43 @@ class RcInstruction(abc.ABC):
         group_names = self._inventory.hosts[host_name].get_magic_vars()["group_names"]
         context.variables._set_host_var("group_names", group_names)
 
+    def add_host_to(self, group, host_name, context):
+        """Add the host to a group, and record how to undo it.
+
+        Args:
+            group: the name of the group, which must exist
+            host_name: the name of the host being processed
+            context: the execution context
+        """
+        group_obj = self._inventory.groups[group]
+        if host_name in group_obj.host_names:
+            return
+        self._inventory.add_host(host_name, group=group)
+        context.undo.append(
+            functools.partial(
+                remove_host_from_group, group_obj, self._inventory.hosts[host_name]
+            )
+        )
+
+    def add_child_to(self, group, child, context):
+        """Add a group to the children of another group, and record how to \
+                undo it.
+
+        Args:
+            group: the name of the parent group, which must exist
+            child: the name of the child group, which must exist
+            context: the execution context
+        """
+        parent_obj = self._inventory.groups[group]
+        child_obj = self._inventory.groups[child]
+        if child_obj in parent_obj.child_groups:
+            return
+        depths = {g: g.depth for g in child_obj.get_descendants(include_self=True)}
+        self._inventory.add_child(group, child)
+        context.undo.append(
+            functools.partial(remove_child_group, parent_obj, child_obj, depths)
+        )
+
     @abc.abstractmethod
     def execute_action(self, host_name, context):
         """Execute the instruction.
@@ -888,13 +989,20 @@ class RciCreateGroup(RcInstruction):
             raise AnsibleRuntimeError(
                 "%s: group '%s' cannot be its own parent" % (self._action, name)
             )
-        effects = ["exists" if name in self._inventory.groups else "created"]
-        self._inventory.add_group(name)
+        if name in self._inventory.groups:
+            effects = ["exists"]
+        else:
+            self._inventory.add_group(name)
+            # The journal undoes the links and memberships of the group first.
+            context.undo.append(
+                functools.partial(self._inventory.groups.pop, name, None)
+            )
+            effects = ["created"]
         if self._parent_name is not None:
-            self._inventory.add_child(parent, name)
+            self.add_child_to(parent, name, context)
             effects.append("child of " + parent)
         if self._add_host:
-            self._inventory.add_host(host_name, group=name)
+            self.add_host_to(name, host_name, context)
             effects.append("host added")
         self.update_group_names(host_name, context)
         context.trace("group %s: %s", name, ", ".join(effects))
@@ -924,7 +1032,7 @@ class RciAddHost(RcInstruction):
         name = self.get_templated_group(
             context.variables, self._may_be_template, self._group, must_exist=True
         )
-        self._inventory.add_host(host_name, group=name)
+        self.add_host_to(name, host_name, context)
         self.update_group_names(host_name, context)
         context.trace("host added to group %s", name)
         return True
@@ -969,7 +1077,7 @@ class RciAddChild(RcInstruction):
             raise AnsibleRuntimeError(
                 "%s: group '%s' cannot be its own child" % (self._action, group)
             )
-        self._inventory.add_child(group, child)
+        self.add_child_to(group, child, context)
         self.update_group_names(host_name, context)
         context.trace("group %s added to group %s", child, group)
         return True
@@ -1433,7 +1541,9 @@ class InventoryModule(BaseInventoryPlugin):
         """Execute the program for a single host.
 
         This method initialises a variable storage instance from the host's
-        variables then runs the instructions.
+        variables then runs the instructions. With ``strictness: host``, an
+        error that interrupts the script is raised once the script's changes
+        are undone, so the host ends up as if the script had never run for it.
 
         Args:
             host: the name of the host to execute for
@@ -1447,9 +1557,19 @@ class InventoryModule(BaseInventoryPlugin):
             host_groups.append(self.inventory.groups["all"])
         group_vars = get_group_vars(host_groups)
         context = Context(combine_vars(group_vars, host_vars), trace)
-        for instruction in instructions:
-            if not instruction.run_for(host, context):
-                break
+        # Facts only change the host's own variables, through assignments or
+        # through combine_vars, which returns a new dictionary.
+        saved_vars = dict(host_obj.vars)
+        try:
+            for instruction in instructions:
+                if not instruction.run_for(host, context):
+                    break
+        except AnsibleError:
+            if self.get_option("strictness") == "host":
+                for undo in reversed(context.undo):
+                    undo()
+                host_obj.vars = saved_vars
+            raise
         return context.new_name
 
     def dump_program(self, source, instructions):

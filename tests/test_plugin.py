@@ -11,7 +11,6 @@ from ansible.parsing.dataloader import DataLoader
 from ansible.plugins.loader import inventory_loader
 from ansible.utils.display import Display
 
-from . import known_bug
 
 PLUGIN_DIR = os.path.realpath(
     os.path.join(os.path.dirname(__file__), "..", "plugins", "inventory")
@@ -96,6 +95,11 @@ def _facts(inventory, host):
 def _members(inventory, group):
     """Return the names of the hosts that are direct members of a group."""
     return sorted(inventory.groups[group].host_names)
+
+
+def _groups(inventory, host):
+    """Return the names of the groups of a host, including ancestors."""
+    return sorted(g.name for g in inventory.get_host(host).get_groups())
 
 
 def _warnings(plugin):
@@ -224,7 +228,6 @@ class TestStrictness:
         assert _facts(inventory, "h3") == {"done": True}
         assert _summary(plugin).endswith(", 1 skipped")
 
-    @known_bug("skipped-host-rollback")
     def test_host_rollback(self, plugin, tmp_path):
         """With ``strictness: host``, a host whose script fails ends up as if \
                 the script had never run for it: it leaves the groups the \
@@ -254,9 +257,9 @@ class TestStrictness:
         assert _members(inventory, "existing") == ["h1"]
         assert _members(inventory, "other") == []
         assert inventory.groups["other"].child_groups == []
+        assert _groups(inventory, "h1") == ["existing"]
         assert _facts(inventory, "h1") == {"x": "before"}
 
-    @known_bug("skipped-host-rollback")
     def test_host_rollback_shared_group(self, plugin, tmp_path):
         """With ``strictness: host``, a group that a host whose script failed \
                 joined is kept if another host's script created it, without \
@@ -273,6 +276,134 @@ class TestStrictness:
         #
         assert _members(inventory, "g") == ["h1"]
 
+    def test_rollback_nested_groups(self, plugin, inventory, tmp_path):
+        """With ``strictness: host``, groups created under one another by a \
+                host whose script fails are removed, with their links."""
+        script = [
+            {"action": "create_group", "group": "a", "parent": "parent"},
+            {"action": "create_group", "group": "b", "parent": "a"},
+            {"action": "create_group", "group": "c", "parent": "b", "add_host": True},
+            {"action": "fail"},
+        ]
+        groups = {h: _groups(inventory, h) for h in ("h1", "h2", "h3")}
+        #
+        _parse(plugin, inventory, tmp_path, script, strictness="host")
+        #
+        assert sorted(inventory.groups) == ["all", "child", "parent", "ungrouped"]
+        assert inventory.groups["parent"].child_groups == [inventory.groups["child"]]
+        assert {h: _groups(inventory, h) for h in ("h1", "h2", "h3")} == groups
+        assert _summary(plugin).endswith(", 3 skipped")
+
+    def test_rollback_child_link(self, plugin, inventory, tmp_path):
+        """With ``strictness: host``, a link between existing groups that a \
+                host whose script fails added is removed, the depth of the \
+                child group and the groups of its hosts are restored; a link \
+                that existed is kept."""
+        inventory.add_group("top")
+        inventory.add_group("other")
+        inventory.add_child("top", "other")
+        script = [
+            {"action": "add_child", "group": "parent", "child": "child"},
+            {"action": "add_child", "group": "other", "child": "child"},
+            {"action": "fail"},
+        ]
+        child = inventory.groups["child"]
+        #
+        _parse(plugin, inventory, tmp_path, script, strictness="host")
+        #
+        assert inventory.groups["other"].child_groups == []
+        assert child.parent_groups == [inventory.groups["parent"]]
+        assert child.depth == 1
+        assert _groups(inventory, "h1") == ["child", "parent"]
+        assert inventory.groups["top"].get_hosts() == []
+
+    def test_rollback_child_link_hosts_cache(self, plugin, tmp_path):
+        """With ``strictness: host``, a group whose child a host whose script \
+                fails added no longer lists the child's hosts."""
+        inventory = InventoryData()
+        inventory.add_host("h1")
+        inventory.add_host("h2")
+        for group in ("p", "q", "c"):
+            inventory.add_group(group)
+        inventory.add_child("c", "h1")
+        script = [
+            {
+                "action": "block",
+                "when": "inventory_hostname == 'h1'",
+                "block": [
+                    {"action": "add_child", "group": "p", "child": "c"},
+                    {"action": "add_child", "group": "q", "child": "p"},
+                    {"action": "fail"},
+                ],
+            },
+        ]
+        #
+        _parse(plugin, inventory, tmp_path, script, strictness="host")
+        #
+        assert inventory.groups["p"].get_hosts() == []
+        assert inventory.get_groups_dict()["p"] == []
+
+    def test_rollback_direct_member_of_parent(self, plugin, inventory, tmp_path):
+        """With ``strictness: host``, a host whose script fails after adding \
+                it to a child of a group it is a member of stays in that \
+                group."""
+        script = [
+            {"action": "add_host", "group": "child"},
+            {"action": "fail"},
+        ]
+        #
+        _parse(plugin, inventory, tmp_path, script, strictness="host")
+        #
+        assert _members(inventory, "child") == ["h1"]
+        assert _groups(inventory, "h2") == ["parent"]
+
+    def test_rollback_dict_fact(self, plugin, inventory, tmp_path):
+        """With ``strictness: host``, a dictionary fact that a host whose script \
+                fails replaced gets its previous value back."""
+        inventory.set_variable("h1", "x", {"a": 1})
+        script = [
+            {"action": "set_fact", "name": "x", "value": {"b": 2}},
+            {"action": "set_fact", "name": "x", "value": {"c": 3}},
+            {"action": "fail"},
+        ]
+        #
+        _parse(plugin, inventory, tmp_path, script, strictness="host")
+        #
+        assert _facts(inventory, "h1") == {"x": {"a": 1}}
+
+    def test_rollback_run_once(self, plugin, inventory, tmp_path):
+        """With ``strictness: host``, a ``run_once`` instruction that a host \
+                whose script fails used up runs for the next host."""
+        script = [
+            {"action": "create_group", "group": "g", "run_once": True},
+            {"action": "add_host", "group": "g"},
+            {"action": "fail", "when": "inventory_hostname == 'h1'"},
+        ]
+        #
+        _parse(plugin, inventory, tmp_path, script, strictness="host")
+        #
+        assert _members(inventory, "g") == ["h2", "h3"]
+
+    def test_rescue_no_rollback(self, plugin, inventory, tmp_path):
+        """An error that ``rescue`` handles undoes nothing."""
+        script = [
+            {
+                "action": "block",
+                "block": [
+                    {"action": "create_group", "group": "g", "add_host": True},
+                    {"action": "set_fact", "name": "x", "value": 1},
+                    {"action": "fail"},
+                ],
+                "rescue": [{"action": "set_var", "name": "r", "value": 1}],
+            },
+        ]
+        #
+        _parse(plugin, inventory, tmp_path, script, strictness="host")
+        #
+        assert _members(inventory, "g") == ["h1", "h2", "h3"]
+        assert _facts(inventory, "h2") == {"x": 1}
+        assert _summary(plugin).endswith(", 0 skipped")
+
     def test_full(self, plugin, inventory, tmp_path):
         """With ``strictness: full``, an error stops everything."""
         with pytest.raises(AnsibleRuntimeError, match=r"fail requested \(h2\)"):
@@ -280,6 +411,7 @@ class TestStrictness:
         #
         assert [c for c in plugin.display.mock_calls if "warning" in c[0]] == []
         assert _facts(inventory, "h1") == {"done": True}
+        assert _members(inventory, "g") == ["h1", "h2"]
         assert _facts(inventory, "h3") == {}
 
     def test_host_other_errors(self, plugin, inventory, tmp_path):
@@ -667,8 +799,9 @@ class TestDisplay:
         #
         _parse(plugin, inventory, tmp_path, script)
         #
+        # The group of the skipped host is removed.
         assert _summary(plugin) == (
-            "reconstructed: source.yml: 3 hosts, 2 groups created, 1 renamed, "
+            "reconstructed: source.yml: 3 hosts, 1 groups created, 1 renamed, "
             "1 skipped"
         )
 

@@ -438,7 +438,7 @@ class TestParseRunOnce:
     @pytest.mark.parametrize("bad_value", (1, "lol", [1], (1,), {"1": "2"}))
     def test_runonce_invalid(self, instr, bad_value):
         """Parse error if ``run_once`` is defined with an invalid type."""
-        with pytest.raises(AnsibleParserError):
+        with pytest.raises(AnsibleParserError, match="run_once must be a boolean"):
             instr.parse_run_once({"run_once": bad_value})
         assert instr._executed_once is None
 

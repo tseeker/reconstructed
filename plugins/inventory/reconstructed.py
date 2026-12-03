@@ -637,14 +637,12 @@ class RcInstruction(abc.ABC):
 
         Raises:
             AnsibleParserError: when the clause is present but does not \
-                contain a truthy value
+                contain a boolean
         """
         if "run_once" not in record:
             return
         if not isinstance(record["run_once"], bool):
-            raise AnsibleParserError(
-                "%s: run_once must be a truthy value" % (self._action,)
-            )
+            raise AnsibleParserError("%s: run_once must be a boolean" % (self._action,))
         if record["run_once"]:
             self._executed_once = False
 

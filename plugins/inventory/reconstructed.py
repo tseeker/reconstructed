@@ -1539,8 +1539,8 @@ class InventoryModule(BaseInventoryPlugin):
             self.inventory.add_host(new_name)
             new_host = self.inventory.hosts[new_name]
             new_host._uuid = host._uuid
-            if host.address == host.name:
-                new_host.address = new_name
+            if host.address != host.name:
+                new_host.address = host.address
             new_host.vars = host.vars
             for group in group_names:
                 self.inventory.add_host(new_name, group=group)

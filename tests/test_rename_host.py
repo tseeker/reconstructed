@@ -5,7 +5,7 @@ from unittest import mock
 from ansible.errors import AnsibleParserError, AnsibleRuntimeError
 from ansible.inventory.data import InventoryData
 
-from . import known_bug, parse_script, reconstructed, run_script
+from . import parse_script, reconstructed, run_script
 
 
 @pytest.fixture
@@ -233,20 +233,25 @@ class TestRenameHost:
         inventory.reconcile_inventory()
         assert "all" in [g.name for g in inventory.get_host("web").get_groups()]
 
-    def test_default_address(self, plugin, inventory):
-        """A host whose address is its name gets the new name as its address."""
-        plugin.rename_hosts({"h1": "web"})
+    @pytest.mark.parametrize("name", ["web", "localhost"])
+    def test_default_address(self, plugin, inventory, name):
+        """A host whose address is its name gets the new name as its address, \
+                even when renamed to ``localhost``, like a ``localhost`` host \
+                from any other source."""
+        plugin.rename_hosts({"h1": name})
         #
-        assert inventory.get_host("web").address == "web"
+        assert inventory.get_host(name).address == name
 
-    @known_bug("rename-custom-address")
-    def test_custom_address(self, plugin, inventory):
-        """A host's custom address is kept."""
+    @pytest.mark.parametrize("name", ["web", "localhost"])
+    def test_custom_address(self, plugin, inventory, name):
+        """A host's custom address is kept, even when renamed to \
+                ``localhost``. ansible-core's inventory plugins never set one, \
+                but other plugins may."""
         inventory.get_host("h1").address = "192.0.2.1"
         #
-        plugin.rename_hosts({"h1": "web"})
+        plugin.rename_hosts({"h1": name})
         #
-        assert inventory.get_host("web").address == "192.0.2.1"
+        assert inventory.get_host(name).address == "192.0.2.1"
 
     def test_name_of_a_group(self, plugin, inventory):
         """A host renamed to the name of a group is added back to its groups, \

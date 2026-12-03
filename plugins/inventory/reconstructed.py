@@ -1378,7 +1378,7 @@ class InventoryModule(BaseInventoryPlugin):
                 self.warn_host_error(host, e)
                 skipped += 1
                 continue
-            if new_name is not None and new_name.lower() != host.lower():
+            if new_name is not None and new_name != host:
                 renames[host] = new_name
         # Rename hosts
         conflicts = self.check_renames(renames)

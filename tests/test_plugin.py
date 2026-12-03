@@ -433,7 +433,6 @@ class TestRename:
             "0 skipped"
         )
 
-    @known_bug("rename-case-only")
     def test_case_only(self, plugin, inventory, tmp_path):
         """A rename that only changes the case of the name is applied."""
         script = [
@@ -456,8 +455,9 @@ class TestRename:
             {"b": "c", "a": "b"},
             {"a": "b", "b": "a"},
             {"a": "b", "b": "c", "c": "a"},
+            {"a": "A", "A": "a"},
         ],
-        ids=["chain", "chain-reversed", "swap", "cycle"],
+        ids=["chain", "chain-reversed", "swap", "cycle", "case-swap"],
     )
     def test_existing_names(self, plugin, tmp_path, new_names):
         """A host can be renamed to the name of another host that is renamed \
@@ -579,6 +579,15 @@ class TestRename:
             "rename_host: cannot rename h1 to h2: a host keeps that name",
         ]
         assert _summary(plugin).endswith(", 1 renamed, 2 skipped")
+
+    def test_case_differs(self, plugin, inventory, tmp_path):
+        """A rename to a name that differs only in case from the name of a \
+                host that keeps it does not conflict."""
+        self._rename(plugin, inventory, tmp_path, {"h2": "H1"}, "full")
+        #
+        assert sorted(inventory.hosts) == ["H1", "h1", "h3"]
+        assert _members(inventory, "child") == ["h1"]
+        assert _members(inventory, "parent") == ["H1"]
 
     @pytest.mark.parametrize("name", ["localhost", "127.0.0.1"])
     def test_localhost(self, plugin, inventory, tmp_path, name):

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.1.0 (2026-12-05)
+
+- Performance improvements: templates are compiled once instead of each
+  time they are rendered. With about a hundred hosts and five scripts that
+  render about 35 templates per host, the inventory is built about five
+  times faster on ansible-core 2.18, and two and a half times faster on
+  2.19. If the plugin can't cache templates with the installed
+  ansible-core, it displays a warning and compiles them each time, as
+  before.
+
 ## 2.0.0 (2026-12-05)
 
 - BREAKING CHANGE: `create_group`'s `add_host` must be a boolean. A string

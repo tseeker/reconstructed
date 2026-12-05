@@ -79,7 +79,7 @@ class TestStack:
 
     def test_push_empty(self, store):
         """Test pushing nothing."""
-        store._script_stack_push(())
+        store.push_locals(())
         assert len(store._script_stack) == 1
         assert store._script_stack[0] == {}
 
@@ -88,7 +88,7 @@ class TestStack:
         v = "nope"
         assert v not in store._script_vars
         assert v not in store._host_vars
-        store._script_stack_push((v,))
+        store.push_locals((v,))
         assert len(store._script_stack) == 1
         assert store._script_stack[0] == {v: (False, None)}
 
@@ -96,7 +96,7 @@ class TestStack:
         """Test pushing a single, existing host var."""
         v = "var1"
         assert v in store._host_vars
-        store._script_stack_push((v,))
+        store.push_locals((v,))
         assert len(store._script_stack) == 1
         assert store._script_stack[0] == {v: (False, None)}
 
@@ -104,7 +104,7 @@ class TestStack:
         """Test pushing a single, existing local var."""
         v = "varl1"
         assert v in store._script_vars
-        store._script_stack_push((v,))
+        store.push_locals((v,))
         assert len(store._script_stack) == 1
         assert store._script_stack[0] == {v: (True, store._script_vars[v])}
         assert store._script_stack[0][v][1] is not store._script_vars[v]
@@ -113,7 +113,7 @@ class TestStack:
         """Test poping an empty stack entry."""
         old_cache = store.cache
         store._script_stack.append({})
-        store._script_stack_pop()
+        store.pop_locals()
         assert len(store._script_stack) == 0
         assert store.cache is old_cache
 
@@ -124,7 +124,7 @@ class TestStack:
         assert v not in store._script_vars
         assert v not in store._host_vars
         store._script_stack.append({v: (False, None)})
-        store._script_stack_pop()
+        store.pop_locals()
         assert len(store._script_stack) == 0
         assert store.cache is old_cache
 
@@ -135,7 +135,7 @@ class TestStack:
         assert v in store._host_vars
         assert v not in store._script_vars
         store._script_stack.append({v: (False, None)})
-        store._script_stack_pop()
+        store.pop_locals()
         assert len(store._script_stack) == 0
         assert store.cache is old_cache
 
@@ -150,7 +150,7 @@ class TestStack:
         store._script_vars[v_name] = v_value
         store.cache[v_name] = v_value
 
-        store._script_stack_pop()
+        store.pop_locals()
 
         assert len(store._script_stack) == 0
         assert store.cache is not old_cache
@@ -166,7 +166,7 @@ class TestStack:
         v_initial = store._script_vars[v_name]
         store._script_stack.append({v_name: (True, v_initial)})
 
-        store._script_stack_pop()
+        store.pop_locals()
 
         assert len(store._script_stack) == 0
         assert store.cache is not old_cache
@@ -187,7 +187,7 @@ class TestStack:
         store.cache[v_name] = v_new
         store._script_stack.append({v_name: (True, v_initial)})
 
-        store._script_stack_pop()
+        store.pop_locals()
 
         assert len(store._script_stack) == 0
         assert store.cache is not old_cache
@@ -198,7 +198,7 @@ class TestStack:
 
 
 class TestSetHostVar:
-    """Tests for ``_set_host_var``, which sets a host variable."""
+    """Tests for ``set_host_var``, which sets a host variable."""
 
     @pytest.fixture
     def host_vars(self):
@@ -213,7 +213,7 @@ class TestSetHostVar:
     @pytest.mark.parametrize("name", ["var1", "var2"])
     def test_set(self, host_vars, store, name):
         """The variable is set in the host variables and in the cache."""
-        store._set_host_var(name, "new")
+        store.set_host_var(name, "new")
         #
         assert host_vars[name] == "new"
         assert store.cache[name] == "new"
@@ -223,7 +223,7 @@ class TestSetHostVar:
         """A local variable of the same name hides the new value."""
         store["var1"] = "local"
         #
-        store._set_host_var("var1", "new")
+        store.set_host_var("var1", "new")
         #
         assert host_vars["var1"] == "new"
         assert store.cache["var1"] == "local"
@@ -232,11 +232,11 @@ class TestSetHostVar:
     def test_local_out_of_scope(self, host_vars, store):
         """The new value is visible once the local variable that hid it goes \
                 out of scope."""
-        store._script_stack_push(("var1",))
+        store.push_locals(("var1",))
         store["var1"] = "local"
-        store._set_host_var("var1", "new")
+        store.set_host_var("var1", "new")
         #
-        store._script_stack_pop()
+        store.pop_locals()
         #
         assert store.cache["var1"] == "new"
         assert "var1" not in store._script_vars

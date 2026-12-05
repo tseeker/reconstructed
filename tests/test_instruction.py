@@ -479,8 +479,8 @@ class TestRunFor:
         rv = instr.run_for(hn, context)
         #
         assert instr._executed_once is None
-        context.variables._script_stack_push.assert_called_once_with(save)
-        context.variables._script_stack_pop.assert_called_once_with()
+        context.variables.push_locals.assert_called_once_with(save)
+        context.variables.pop_locals.assert_called_once_with()
         instr.run_iteration.assert_called_once_with(hn, context)
         instr.evaluate_loop.assert_not_called()
         assert rv is instr.run_iteration.return_value
@@ -498,8 +498,8 @@ class TestRunFor:
             instr.run_for(hn, context)
         #
         assert instr._executed_once is None
-        context.variables._script_stack_push.assert_called_once_with(save)
-        context.variables._script_stack_pop.assert_called_once_with()
+        context.variables.push_locals.assert_called_once_with(save)
+        context.variables.pop_locals.assert_called_once_with()
         instr.run_iteration.assert_called_once_with(hn, context)
 
     def test_run_once_first_time(self, instr, context):
@@ -514,8 +514,8 @@ class TestRunFor:
         rv = instr.run_for(hn, context)
         #
         assert instr._executed_once is False
-        context.variables._script_stack_push.assert_called_once_with(save)
-        context.variables._script_stack_pop.assert_called_once_with()
+        context.variables.push_locals.assert_called_once_with(save)
+        context.variables.pop_locals.assert_called_once_with()
         instr.run_iteration.assert_called_once_with(hn, context)
         instr.evaluate_loop.assert_not_called()
         assert rv is instr.run_iteration.return_value
@@ -531,8 +531,8 @@ class TestRunFor:
         rv = instr.run_for(hn, context)
         #
         assert instr._executed_once is True
-        context.variables._script_stack_push.assert_not_called()
-        context.variables._script_stack_pop.assert_not_called()
+        context.variables.push_locals.assert_not_called()
+        context.variables.pop_locals.assert_not_called()
         instr.run_iteration.assert_not_called()
         instr.evaluate_loop.assert_not_called()
         assert rv is True
@@ -553,8 +553,8 @@ class TestRunFor:
         rv = instr.run_for(hn, context)
         #
         assert instr._executed_once is None
-        context.variables._script_stack_push.assert_called_once_with(save)
-        context.variables._script_stack_pop.assert_called_once_with()
+        context.variables.push_locals.assert_called_once_with(save)
+        context.variables.pop_locals.assert_called_once_with()
         instr.evaluate_loop.assert_called_once_with(hn, context.variables)
         assert context.variables.__setitem__.call_args_list == [
             mock.call(lv, 1),
@@ -583,8 +583,8 @@ class TestRunFor:
         rv = instr.run_for(hn, context)
         #
         assert instr._executed_once is None
-        context.variables._script_stack_push.assert_called_once_with(save)
-        context.variables._script_stack_pop.assert_called_once_with()
+        context.variables.push_locals.assert_called_once_with(save)
+        context.variables.pop_locals.assert_called_once_with()
         instr.evaluate_loop.assert_called_once_with(hn, context.variables)
         assert context.variables.__setitem__.call_args_list == [mock.call(lv, 1)]
         assert instr.run_iteration.call_args_list == [mock.call(hn, context)]
@@ -607,8 +607,8 @@ class TestRunFor:
             instr.run_for(hn, context)
         #
         assert instr._executed_once is None
-        context.variables._script_stack_push.assert_called_once_with(save)
-        context.variables._script_stack_pop.assert_called_once_with()
+        context.variables.push_locals.assert_called_once_with(save)
+        context.variables.pop_locals.assert_called_once_with()
         assert context.variables.__setitem__.call_args_list == [mock.call(lv, 1)]
         assert instr.run_iteration.call_args_list == [mock.call(hn, context)]
 

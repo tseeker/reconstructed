@@ -365,7 +365,7 @@ class VariableStorage:
         # The templar's variables: ansible-core 2.19+ requires a plain dict.
         self.cache = host_vars.copy()
 
-    def _script_stack_push(self, variables):
+    def push_locals(self, variables):
         """Push the state of some local variables to the stack.
 
         This method will add a record containing the state of some variables to
@@ -385,11 +385,11 @@ class VariableStorage:
             data[v] = se
         self._script_stack.append(data)
 
-    def _script_stack_pop(self):
+    def pop_locals(self):
         """Restore the state of local variables from the stack.
 
         This method will restore state entries that were saved by
-        :py:meth:`_script_stack_push`. Local variables that didn't exist then
+        :py:meth:`push_locals`. Local variables that didn't exist then
         will be deleted, while variables which actually existed will be
         restored. The cache will be reset.
         """
@@ -407,7 +407,7 @@ class VariableStorage:
             self.cache = self._host_vars.copy()
             self.cache.update(self._script_vars)
 
-    def _set_host_var(self, name, value):
+    def set_host_var(self, name, value):
         """Set a host variable.
 
         This method sets the value of a host variable in the appropriate
@@ -735,7 +735,7 @@ class RcInstruction(abc.ABC):
                 trace("run_once: already executed, skipped")
                 return True
             # Save previous loop and local variables state
-            context.variables._script_stack_push(self._save)
+            context.variables.push_locals(self._save)
             try:
                 # Instructions without loops
                 if self._loop is None:
@@ -752,7 +752,7 @@ class RcInstruction(abc.ABC):
                 return True
             finally:
                 # Restore loop variable state
-                context.variables._script_stack_pop()
+                context.variables.pop_locals()
 
     def run_iteration(self, host_name, context):
         """Check the condition if it exists, then run the instruction.
@@ -900,7 +900,7 @@ class RcInstruction(abc.ABC):
             context: the execution context
         """
         group_names = self._inventory.hosts[host_name].get_magic_vars()["group_names"]
-        context.variables._set_host_var("group_names", group_names)
+        context.variables.set_host_var("group_names", group_names)
 
     def add_host_to(self, group, host_name, context):
         """Add the host to a group, and record how to undo it.
@@ -1166,7 +1166,7 @@ class RciSetVarOrFact(RcInstruction):
         value = self._templar.template(self._var_value)
         if self._is_fact:
             self._inventory.set_variable(host_name, name, value)
-            context.variables._set_host_var(name, value)
+            context.variables.set_host_var(name, value)
         else:
             context.variables[name] = value
         context.trace("%s %s = %r", "fact" if self._is_fact else "var", name, value)

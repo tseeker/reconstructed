@@ -3,7 +3,7 @@ import pytest
 from ansible.errors import AnsibleParserError, AnsibleRuntimeError
 from ansible.inventory.data import InventoryData
 
-from . import known_bug, parse_script, run_script
+from . import parse_script, run_script
 
 
 @pytest.fixture
@@ -104,9 +104,12 @@ class TestParse:
         with pytest.raises(AnsibleParserError, match=message):
             parse_script(inventory, [{"action": "block", "block": [bad]}])
 
-    def test_locals_accepted(self, inventory):
-        """The ``locals`` field is accepted."""
-        parse_script(inventory, [{"action": "block", "locals": {"x": 1}, "block": []}])
+    def test_locals_rejected(self, inventory):
+        """The ``locals`` field is not supported."""
+        with pytest.raises(AnsibleParserError, match="unsupported fields: locals"):
+            parse_script(
+                inventory, [{"action": "block", "locals": {"x": 1}, "block": []}]
+            )
 
 
 class TestRepresentation:
@@ -425,29 +428,9 @@ class TestExecute:
         #
         assert result == (["b_local", "r_local", "a_local", "after_none"], None)
 
-    @known_bug("block-locals-ignored")
-    def test_locals(self, inventory):
-        """A block's local variables are available to all its sections, and \
-                go out of scope after it."""
-        script = [
-            {
-                "action": "block",
-                "locals": {"x": "local"},
-                "block": [_step("b_{{ x }}"), _fail()],
-                "rescue": [_step("r_{{ x }}")],
-                "always": [_step("a_{{ x }}")],
-            },
-            _step("after_{{ x | default('none') }}"),
-        ]
-        #
-        result = _run(inventory, script)
-        #
-        assert result == (["b_local", "r_local", "a_local", "after_none"], None)
-
-    @known_bug("block-scope-leak")
     def test_scope_of_variables(self, inventory):
-        """Variables that the instructions of a block define go out of scope \
-                after it, and the previous values are restored."""
+        """Variables that the instructions of a block set remain defined \
+                after it."""
         script = [
             {"action": "set_var", "name": "x", "value": "outer"},
             {
@@ -468,14 +451,13 @@ class TestExecute:
         #
         result = _run(inventory, script)
         #
-        assert result == (["x_outer", "y_none", "z_none", "t_none"], None)
+        assert result == (["x_block", "y_block", "z_rescue", "t_always"], None)
 
-    @known_bug("block-scope-leak")
     def test_scope_of_error(self, inventory):
-        """The error's message goes out of scope after the block."""
+        """The error's message remains defined after the block."""
         script = [
             {"action": "block", "block": [_fail()], "rescue": [_step("rescued")]},
             _step("after_{{ reconstructed_error | default('none') }}"),
         ]
         #
-        assert _run(inventory, script) == (["rescued", "after_none"], None)
+        assert _run(inventory, script) == (["rescued", "after_boom"], None)

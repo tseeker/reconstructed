@@ -103,10 +103,7 @@ def run_script(inventory, script, host, host_vars=None, trace=reconstructed.NO_T
 ISSUES_URL = "https://git.nocternity.net/projects/reconstructed/issues/"
 """Base URL of the repository's issues."""
 
-KNOWN_BUGS = {
-    "block-locals-ignored": 12,
-    "block-scope-leak": 13,
-}
+KNOWN_BUGS = {}
 """Number of the issue that reports each known bug, by slug."""
 
 

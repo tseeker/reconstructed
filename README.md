@@ -98,6 +98,10 @@ fields may be used.
     interrupts the script, but an error that `rescue` did not handle is still
     raised. This field may be omitted.
 
+The variables that the instructions of these lists set, and
+`reconstructed_error`, remain defined after the block. A variable that must
+only exist within the block belongs in the block's `vars` field.
+
 #### create_group
 
 The `create_group` action creates an inventory group. In addition, it may

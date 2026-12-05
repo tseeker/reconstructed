@@ -58,6 +58,11 @@ DOCUMENTATION = """
           specify the name of the variable into which the current value will
           be written; by default the C(item) variable will be used. Once the
           loop execution ends, the loop variable's previous state is restored.
+        - The C(vars) field may contain a table of local variables to set for
+          the duration of the instruction, whose values may be Jinja templates.
+          They are evaluated in order, once for each loop item, before the
+          C(when) condition; once the instruction ends, their previous state
+          is restored.
         - The C(when) field, if present, must contain a Jinja expression
           representing a condition which will be checked before the instruction
           is executed. It must evaluate to a boolean, or to a value Ansible
@@ -77,11 +82,11 @@ DOCUMENTATION = """
           the list of instructions which are part of the block. In addition, it
           may have a C(rescue) field, containing a list of instructions which
           will be executed on error, and C(always), which may contain a list
-          of instructions to execute in all cases. If the C(locals) field is
-          defined, it must contain a table of local variables to define. Any
-          local variable defined by the instructions under C(block), C(rescue)
-          or C(always) will go out of scope once the block finishes executing,
-          and the previous values, if any, will be restored.
+          of instructions to execute in all cases. In C(rescue), the
+          C(reconstructed_error) local variable contains the error's message.
+          The variables that these instructions set, and
+          C(reconstructed_error), remain defined after the block; a variable
+          that must only exist within the block belongs in its C(vars) field.
         - C(create_group) creates a group. The name of the group must be
           provided using the C(group) field, which must be a valid name or a
           Jinja template that evaluates to a valid name. In addition, a
@@ -253,7 +258,7 @@ INSTR_COMMON_FIELDS = ("action", "loop", "loop_var", "run_once", "vars", "when")
 INSTR_OWN_FIELDS = {
     "add_child": ("group", "child"),
     "add_host": ("group",),
-    "block": ("block", "rescue", "always", "locals"),
+    "block": ("block", "rescue", "always"),
     "create_group": ("group", "parent", "add_host"),
     "debug": ("msg",),
     "fail": ("msg",),

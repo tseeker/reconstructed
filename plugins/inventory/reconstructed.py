@@ -1296,7 +1296,10 @@ class RciRenameHost(RcInstruction):
                 )
         else:
             name = self._name
-        context.trace("host renamed to %s once all hosts are processed", name)
+        if name == host_name:
+            context.trace("host keeps its name")
+        else:
+            context.trace("host renamed to %s once all hosts are processed", name)
         context.new_name = name
         return True
 

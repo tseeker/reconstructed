@@ -166,6 +166,18 @@ class TestExecute:
             "  host renamed to web once all hosts are processed",
         ]
 
+    def test_trace_same_name(self, inventory):
+        """A rename to the host's own name is traced as no rename."""
+        display = mock.MagicMock()
+        script = [{"action": "rename_host", "name": "{{ 'h1' }}"}]
+        #
+        run_script(inventory, script, "h1", trace=reconstructed.Tracer(display, "h1"))
+        #
+        assert [c.args[0] for c in display.vvv.call_args_list] == [
+            "rename_host {{ 'h1' }}",
+            "  host keeps its name",
+        ]
+
 
 class TestRenameHost:
     """Tests for ``InventoryModule.rename_hosts``."""

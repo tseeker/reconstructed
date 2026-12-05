@@ -33,7 +33,7 @@ DOCUMENTATION = """
     options:
       plugin:
         description:
-        - Token that ensures this is a source file for the C(group_creator)
+        - Token that ensures this is a source file for the C(reconstructed)
           plugin.
         required: True
         choices: ['tseeker.reconstructed.reconstructed','reconstructed']

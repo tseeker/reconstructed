@@ -1013,6 +1013,10 @@ class RciCreateGroup(RcInstruction):
             raise AnsibleRuntimeError(
                 "%s: group '%s' cannot be its own parent" % (self._action, name)
             )
+        if self._parent_name is not None and name == "all":
+            raise AnsibleRuntimeError(
+                "%s: group 'all' cannot have a parent" % (self._action,)
+            )
         if name in self._inventory.groups:
             effects = ["exists"]
         else:
@@ -1100,6 +1104,10 @@ class RciAddChild(RcInstruction):
         if child == group:
             raise AnsibleRuntimeError(
                 "%s: group '%s' cannot be its own child" % (self._action, group)
+            )
+        if child == "all":
+            raise AnsibleRuntimeError(
+                "%s: group 'all' cannot have a parent" % (self._action,)
             )
         self.add_child_to(group, child, context)
         self.update_group_names(host_name, context)

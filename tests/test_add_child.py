@@ -217,6 +217,20 @@ class TestExecute:
         #
         assert _child_names(inventory, "parent") == []
 
+    @pytest.mark.parametrize("child", ["all", "{{ ' all ' }}"])
+    def test_all(self, inventory, child):
+        """The ``all`` group cannot become a child, including when a template \
+                renders its name."""
+        script = [{"action": "add_child", "group": "parent", "child": child}]
+        #
+        with pytest.raises(
+            AnsibleRuntimeError,
+            match="^add_child: group 'all' cannot have a parent$",
+        ):
+            run_script(inventory, script, "h1")
+        #
+        assert _child_names(inventory, "parent") == []
+
     def test_self_rescued(self, inventory):
         """A group that would become its own child causes an error that a \
                 ``rescue`` section can handle."""

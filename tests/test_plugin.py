@@ -2,6 +2,7 @@
 renaming, and what the plugin displays."""
 import os
 
+import jinja2
 import pytest
 import yaml
 from unittest import mock
@@ -893,3 +894,28 @@ def test_stop(plugin, inventory, tmp_path):
         {"done": True},
     ]
     assert _summary(plugin).endswith(", 0 skipped")
+
+
+def test_template_cache(plugin, inventory, tmp_path, monkeypatch):
+    """The plugin compiles each template once for each templar it uses, \
+            without a warning."""
+    template = "{{ inventory_hostname | upper }}"
+    script = [{"action": "set_fact", "name": "x", "value": template}]
+    compiled = []
+    original = jinja2.Environment.compile
+
+    def compile(self, source, *args, **kwargs):
+        compiled.append(source)
+        return original(self, source, *args, **kwargs)
+
+    monkeypatch.setattr(jinja2.Environment, "compile", compile)
+    templars = []
+    #
+    for _ in range(2):
+        _parse(plugin, inventory, tmp_path, script)
+        if not any(t is plugin.templar for t in templars):
+            templars.append(plugin.templar)
+    #
+    assert compiled.count(template) == len(templars)
+    assert _facts(inventory, "h3") == {"x": "H3"}
+    assert _warnings(plugin) == []

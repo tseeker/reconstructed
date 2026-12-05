@@ -4,9 +4,11 @@ import copy
 import functools
 import keyword
 import os
+import weakref
 from collections import Counter
 from fnmatch import fnmatchcase
 
+import jinja2
 from ansible import constants as C
 from ansible.errors import AnsibleParserError, AnsibleRuntimeError, AnsibleError
 from ansible.inventory.helpers import get_group_vars
@@ -164,6 +166,115 @@ DOCUMENTATION = """
         env:
           - name: RECONSTRUCTED_TRACE_HOSTS
 """
+
+
+TEMPLATE_CACHE_ATTR = "_reconstructed_template_cache"
+"""The attribute of a Jinja environment that holds its template cache: a weak
+reference to the environment the cache was enabled on, and the compiled code
+of the templates by source."""
+
+
+@functools.lru_cache(maxsize=None)
+def caching_environment_class(env_class):
+    """Return a subclass of a Jinja environment class that caches the code \
+            it compiles from template strings.
+
+    ansible-core's templar compiles a template each time it renders it, and
+    compiling costs far more than rendering; a script renders the same
+    templates for every host. Only the code is cached: each template still
+    gets its own object and globals, which ansible-core < 2.19 changes to
+    disable lookups. The cache only serves the environment it was enabled on:
+    an overlay, or an environment whose attributes were copied from it, may
+    have different settings and compiles as usual.
+
+    Args:
+        env_class: the class of the environment
+
+    Returns:
+        the subclass
+    """
+
+    def compile(self, source, *args, **kwargs):
+        owner, cache = self.__dict__.get(TEMPLATE_CACHE_ATTR, (None, None))
+        # ansible-core 2.19+ escapes backslashes while compiling, if the
+        # caller asks for it: a template with a backslash may compile
+        # differently from one call to the next.
+        if (
+            args
+            or kwargs
+            or owner is None
+            or owner() is not self
+            or not isinstance(source, str)
+            or "\\" in source
+        ):
+            return super(cls, self).compile(source, *args, **kwargs)
+        code = cache.get(source)
+        if code is None:
+            code = super(cls, self).compile(source)
+            cache[source] = code
+        return code
+
+    cls = type(
+        "TemplateCaching%s" % (env_class.__name__,),
+        (env_class,),
+        {"compile": compile, "_reconstructed_caching": True},
+    )
+    return cls
+
+
+def template_environment(templar):
+    """Find a templar's Jinja environment.
+
+    ``Templar.environment`` used to be a plain attribute. The latest 2.18
+    releases make it a deprecated property over the internal
+    ``Templar._environment``. ansible-core 2.19+ deprecates it too; its
+    template engine has the same environment, but the engine is internal.
+
+    Args:
+        templar: the templar
+
+    Returns:
+        the environment, or ``None`` if it can't be found or isn't a Jinja
+        environment
+    """
+    if trust_as_template is not None:
+        env = getattr(getattr(templar, "_engine", None), "environment", None)
+    elif isinstance(getattr(type(templar), "environment", None), property):
+        env = getattr(templar, "_environment", None)
+    else:
+        env = getattr(templar, "environment", None)
+    return env if isinstance(env, jinja2.Environment) else None
+
+
+def enable_template_cache(templar, display):
+    """Make a templar's Jinja environment cache the code it compiles from \
+            template strings.
+
+    If the environment can't be found, a warning is displayed and templates
+    are compiled each time they are rendered.
+
+    Args:
+        templar: the templar
+        display: the display used for the warning
+    """
+    env = template_environment(templar)
+    if env is not None:
+        owner, _ = env.__dict__.get(TEMPLATE_CACHE_ATTR, (None, None))
+        if owner is not None and owner() is env:
+            return
+        try:
+            # An environment copied from one that caches already has the class.
+            if not getattr(env, "_reconstructed_caching", False):
+                env.__class__ = caching_environment_class(type(env))
+        except TypeError:
+            pass
+        else:
+            setattr(env, TEMPLATE_CACHE_ATTR, (weakref.ref(env), {}))
+            return
+    display.warning(
+        "reconstructed: cannot cache compiled templates with this version of "
+        "ansible-core; scripts will run more slowly"
+    )
 
 
 def isidentifier(ident):
@@ -1481,6 +1592,10 @@ class InventoryModule(BaseInventoryPlugin):
 
     NAME = "tseeker.reconstructed.reconstructed"
 
+    _template_cache_templar = None
+    """The templar the template cache was last enabled for. ansible-core 2.19+
+    keeps the plugin's templar from one source to the next."""
+
     def verify_file(self, path):
         return super().verify_file(path) and path.endswith((".yaml", ".yml"))
 
@@ -1498,6 +1613,9 @@ class InventoryModule(BaseInventoryPlugin):
             instructions.append(
                 parse_instruction(self.inventory, self.templar, self.display, record)
             )
+        if self.templar is not self._template_cache_templar:
+            enable_template_cache(self.templar, self.display)
+            self._template_cache_templar = self.templar
         if self.display.verbosity >= 4:
             self.dump_program(source, instructions)
         if self.display.verbosity >= 3:
